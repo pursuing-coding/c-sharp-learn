@@ -58,7 +58,28 @@
         </nav>
 
         <section class="panel-center" id="panelCenter" role="region" aria-label="教程内容">
-            <div class="tutorial" id="tutorial" tabindex="-1"></div>
+            <div class="tutorial" id="tutorial" tabindex="-1">
+                <section class="lesson-task" id="lessonTask">
+                    <h3>本关任务</h3>
+                    <div id="lessonTaskContent"></div>
+                </section>
+                <details class="project-bridge" id="projectBridge" hidden>
+                    <summary id="projectSummary">继续开发学生成绩工具</summary>
+                    <ol>
+                        <li><strong>改一条成绩</strong> 先预测谁会成为第一名，再运行核对。</li>
+                        <li><strong>接入自己的方法</strong> 用测试检查最高分和同分情况。</li>
+                        <li><strong>加一个功能</strong> 先按姓名查询，再选做录入或导出。</li>
+                    </ol>
+                    <button class="study-action" id="btnDownloadProject" type="button">下载项目 ZIP</button>
+                    <p class="project-detail">含原稿、项目、数据和测试。需 <a href="https://dotnet.microsoft.com/download/dotnet/10.0" target="_blank" rel="noopener noreferrer">.NET 10 SDK</a>。</p>
+                </details>
+                <details class="local-run" id="localRun" hidden>
+                    <summary>在本机运行这关</summary>
+                    <p>下载当前代码，在保存它的文件夹打开终端，运行下面的命令。需 <a href="https://dotnet.microsoft.com/download/dotnet/10.0" target="_blank" rel="noopener noreferrer">.NET 10 SDK</a>。</p>
+                    <pre><code id="localCommand"></code></pre>
+                </details>
+                <div id="lessonGuide"></div>
+            </div>
             <aside class="answer-panel" id="answerPanel" aria-label="参考答案" hidden>
                 <div class="answer-header">
                     <span>📖 参考答案</span>
@@ -71,74 +92,75 @@
             </aside>
         </section>
 
-        <section class="panel-right" role="region" aria-label="代码编辑器">
-            <div class="editor-area">
-                <label for="codeInput" class="sr-only">代码编辑器</label>
-                <textarea class="code-input" id="codeInput" spellcheck="false" aria-label="C# 代码编辑器"></textarea>
-            </div>
-            <div class="input-area" id="inputArea" hidden>
-                <div class="input-header"><span>⌨ 输入</span><span class="input-hint" id="inputHint">程序等待输入…</span></div>
-                <div class="input-row">
-                    <label for="stdinInput" class="sr-only">程序输入</label>
-                    <input type="text" class="stdin-input" id="stdinInput" placeholder="输入后按回车…" autocomplete="off">
-                    <button class="btn-submit-input" id="btnSubmitInput">提交</button>
+        <div class="panel-right">
+            <dialog class="editor-workspace" id="focusModal" open role="region" aria-label="代码编辑器">
+                <div class="runner-bar">
+                    <span class="focus-title" id="focusTitle"></span>
+                    <div class="runner-actions">
+                        <button class="btn-run" id="btnRun" aria-label="运行代码" title="运行代码 ⌘/Ctrl+Enter">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5,3 19,12 5,21"/></svg><span>运行</span>
+                        </button>
+                        <button class="btn-sm" id="btnReset" title="重置代码" aria-label="重置代码">↺</button>
+                        <button class="btn-sm" id="btnHint" title="提示" aria-label="查看提示" aria-controls="hintPanel" aria-expanded="false">💡</button>
+                        <button class="btn-sm" id="btnAnswer" title="查看答案" aria-label="查看答案" aria-controls="answerPanel" aria-expanded="false">📖</button>
+                        <button class="btn-sm icon-inline" id="btnDownloadDraft" type="button" title="下载当前代码" aria-label="下载当前代码">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
+                        </button>
+                        <span class="run-status" id="runStatus" aria-live="polite"></span>
+                        <span class="draft-state" id="draftState" aria-live="polite"></span>
+                        <button class="icon-btn" id="focusClose" aria-label="退出专注" title="Esc">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
                 </div>
-            </div>
-            <div class="runner-bar">
-                <button class="btn-run" id="btnRun" aria-label="运行代码">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5,3 19,12 5,21"/></svg><span>运行</span>
-                </button>
-                <button class="btn-sm" id="btnReset" title="重置代码" aria-label="重置代码">↺</button>
-                <button class="btn-sm" id="btnHint" title="提示" aria-label="查看提示">💡</button>
-                <button class="btn-sm" id="btnAnswer" title="查看答案" aria-label="查看答案" aria-controls="answerPanel" aria-expanded="false">📖</button>
-                <span class="run-status" id="runStatus" aria-live="polite"></span>
-            </div>
-            <div class="output-area">
-                <div class="output-header"><span>输出</span><button class="btn-clear-output" id="btnClearOutput" aria-label="清空输出">✕</button></div>
-                <pre class="output-content" id="outputContent" aria-live="polite"></pre>
-            </div>
-        </section>
+                <div class="hint-panel" id="hintPanel" hidden>
+                    <p id="hintText"></p>
+                    <details id="hintExample" hidden>
+                        <summary>看教程示例</summary>
+                        <pre><code id="hintExampleCode"></code></pre>
+                    </details>
+                </div>
+                <details class="focus-task" id="focusTask">
+                    <summary>本关任务</summary>
+                    <div id="focusTaskContent" class="lesson-task-content"></div>
+                </details>
+                <div class="editor-area">
+                    <div class="editor-gutter" aria-hidden="true"></div>
+                    <label for="codeInput" class="sr-only">C# 代码编辑器</label>
+                    <textarea class="code-input" id="codeInput" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off"></textarea>
+                </div>
+                <div class="input-area" id="inputArea" hidden>
+                    <div class="input-header"><span>程序输入</span><span class="input-hint" id="inputHint"></span></div>
+                    <div class="input-row">
+                        <label for="stdinInput" class="sr-only">程序输入</label>
+                        <input type="text" class="stdin-input" id="stdinInput" placeholder="输入后按回车…" autocomplete="off">
+                        <button class="btn-submit-input" id="btnSubmitInput">提交</button>
+                    </div>
+                </div>
+                <div class="output-area" id="outputArea" data-state="idle">
+                    <div class="output-header">
+                        <span id="outputLabel">输出</span><span class="output-state" id="outputState" aria-live="polite"></span>
+                        <button class="btn-clear-output" id="btnClearOutput" aria-label="清空输出" disabled>✕</button>
+                    </div>
+                    <div class="output-actions" id="outputActions" hidden>
+                        <button class="study-link" id="btnLocateError" type="button" hidden></button>
+                        <button class="study-link" id="btnReplayCase" type="button" hidden>重跑这个用例</button>
+                        <button class="study-link" id="btnContinueProject" type="button" hidden>继续开发这个项目</button>
+                    </div>
+                    <div class="output-difference" id="outputDifference" hidden></div>
+                    <pre class="output-content" id="outputContent" aria-live="polite"></pre>
+                </div>
+                <div class="toast" id="toast" role="status" aria-live="polite"></div>
+            </dialog>
+        </div>
     </main>
-
-    <dialog class="focus-modal" id="focusModal" aria-label="专注模式">
-        <div class="focus-topbar">
-            <span class="focus-title" id="focusTitle">专注模式</span>
-            <div class="focus-actions">
-                <button class="btn-run" id="focusRun" aria-label="运行代码">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5,3 19,12 5,21"/></svg><span>运行</span>
-                </button>
-                <button class="btn-sm" id="focusReset" aria-label="重置代码">↺</button>
-                <span class="run-status" id="focusRunStatus" aria-live="polite"></span>
-                <button class="icon-btn" id="focusClose" aria-label="退出专注" title="Esc">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-            </div>
-        </div>
-        <div class="focus-body">
-            <div class="focus-editor">
-                <label for="focusCodeInput" class="sr-only">专注模式代码编辑器</label>
-                <textarea class="code-input" id="focusCodeInput" spellcheck="false" aria-label="C# 代码编辑器"></textarea>
-            </div>
-            <div class="focus-input-area" id="focusInputArea" hidden>
-                <div class="input-row">
-                    <span class="input-hint" id="focusInputHint">⌨ 程序等待输入：</span>
-                    <label for="focusStdinInput" class="sr-only">程序输入</label>
-                    <input type="text" class="stdin-input" id="focusStdinInput" placeholder="输入后按回车…" autocomplete="off">
-                    <button class="btn-submit-input" id="focusSubmitInput">提交</button>
-                </div>
-            </div>
-            <div class="focus-output">
-                <div class="output-header"><span>输出</span><button class="btn-clear-output" id="focusClearOutput" aria-label="清空输出">✕</button></div>
-                <pre class="output-content" id="focusOutputContent" aria-live="polite"></pre>
-            </div>
-        </div>
-    </dialog>
-
-    <div class="toast" id="toast" role="alert" aria-live="assertive"></div>
 
     <script src="js/storage.js"></script>
     <script src="js/chapters-data.js"></script>
     <script src="js/runner.js"></script>
+    <script src="js/grader.js"></script>
+    <script src="js/project-kit.js"></script>
     <script src="js/app.js"></script>
+    <script src="js/editor-caret.js"></script>
 </body>
 </html>

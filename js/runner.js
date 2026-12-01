@@ -4,18 +4,75 @@
  */
 function createSimulator() {
 
-    async function run(code, inputs) {
+    async function run(code, inputs, entry) {
+        let source;
         try {
-            return simulate(code, inputs || []);
+            source = stripComments(code);
+            validateSource(source);
+        } catch (error) {
+            const at = error.sourceOffset;
+            const diagnostic = Number.isInteger(at) ? {
+                line: code.slice(0, at).split('\n').length,
+                column: at - code.lastIndexOf('\n', at - 1),
+                start: at,
+                end: error.sourceEnd ?? at + 1,
+            } : undefined;
+            return { output: '【语法检查错误】' + error.message, status: 'error', diagnostic, kind: 'compile' };
+        }
+        try {
+            return simulate(source, inputs || [], entry);
         } catch (e) {
             return { output: '【运行错误】' + (e.message || String(e)), status: 'error' };
         }
     }
 
-    function simulate(csharpCode, inputs) {
-        const translated = translateToJs(csharpCode);
+    function sourceError(message, start, end) {
+        const error = new Error(message);
+        error.sourceOffset = start;
+        error.sourceEnd = end;
+        return error;
+    }
+
+    function validateSource(source) {
+        const syntax = maskLiterals(source);
+        const bracketPairs = { ')': '(', ']': '[', '}': '{' };
+        const stack = [];
+        for (let index = 0; index < syntax.length; index++) {
+            const char = syntax[index];
+            if ('([{'.includes(char)) stack.push({ char, index });
+            if (!Object.hasOwn(bracketPairs, char)) continue;
+            if (stack.pop()?.char !== bracketPairs[char]) throw sourceError('这个闭合括号没有对应的开头。', index);
+        }
+        const opening = stack.at(-1);
+        if (opening) throw sourceError('这个括号还没有闭合。', opening.index);
+
+        for (const call of syntax.matchAll(/\bConsole\s*\.\s*Write(?:Line)?\s*\(/g)) {
+            const end = matchingParenthesis(syntax, call.index + call[0].length - 1);
+            if (end >= 0 && /^(?:\s*$|\s*[}]|\s+(?:Console\b|else\b|return\b))/.test(syntax.slice(end + 1))) {
+                throw sourceError('输出语句末尾缺少分号 ;', end, end + 1);
+            }
+        }
+        for (const declaration of syntax.matchAll(/\b(int|double|bool|char|float|string)(\s*\[\s*\])?\s+([A-Za-z_]\w*)\s*=/g)) {
+            const [match, type, array, name] = declaration;
+            if (type === 'string' && !array) continue;
+            // The masked source has the same indices as the submitted code.
+            const valueOffset = declaration.index + match.length;
+            const tail = source.slice(valueOffset);
+            const quoted = tail.match(/^\s*(?=\$?")/);
+            if (!quoted) continue;
+            const start = valueOffset + quoted[0].length;
+            const end = literalEnd(source, start);
+            if (/^\s*(?:;|$)/.test(source.slice(end))) {
+                throw sourceError('类型不匹配：不能把文本赋给 ' + type + (array ? '[]' : '') + ' 变量 ' + name, start, end);
+            }
+        }
+    }
+
+    function simulate(csharpCode, inputs, entry) {
+        const translated = translateToJs(csharpCode, entry);
         const output = [];
         let outputLength = 0;
+        let pendingInput;
         function write(args, suffix) {
             const text = args.map(formatArg).join('') + suffix;
             outputLength += text.length;
@@ -30,23 +87,57 @@ function createSimulator() {
         const needsInput = Symbol('needsInput');
         const __readline = () => {
             if (inputIndex < inputs.length) return inputs[inputIndex++];
+            pendingInput ??= output.join('');
             throw needsInput;
         };
 
+        let fn;
         try {
-            const fn = new Function('__out', '__outNoNl', '__readline', '__intDiv', '__parseInt', '__parseDouble', '__format', '__join', '__replace', translated.code);
-            fn(__out, __outNoNl, __readline, intDivide, parseInt32, parseDouble, formatArg, (separator, values) => values.join(separator), replaceString);
+            fn = new Function('__out', '__outNoNl', '__readline', '__intDiv', '__parseInt', '__parseDouble', '__format', '__join', '__replace', '__substring', '__array', translated.code);
+        } catch (error) {
+            return { output: '【语法检查错误】' + error.message, status: 'error', kind: 'compile' };
+        }
+        try {
+            fn(__out, __outNoNl, __readline, intDivide, parseInt32, parseDouble, formatArg,
+                (separator, values) => values.join(separator), replaceString, substring, fixedArray);
         } catch (e) {
-            if (e === needsInput) return { output: output.join(''), status: 'input' };
+            if (pendingInput !== undefined) return { output: pendingInput, status: 'input' };
             output.push('【运行时错误】' + (e.message || String(e)) + '\n');
             return { output: output.join(''), status: 'error' };
         }
-        return { output: output.join(''), status: 'success' };
+        return pendingInput === undefined
+            ? { output: output.join(''), status: 'success' }
+            : { output: pendingInput, status: 'input' };
     }
 
     function intDivide(left, right) {
         if (right === 0) throw new Error('整数不能除以 0');
         return Math.trunc(left / right);
+    }
+
+    function substring(text, start, length = text.length - start) {
+        if (!Number.isInteger(start) || !Number.isInteger(length) || start < 0 || length < 0 || start + length > text.length) {
+            throw new Error('Substring 的起点或长度超出了字符串范围');
+        }
+        return text.slice(start, start + length);
+    }
+
+    function fixedArray(values) {
+        function checkIndex(key) {
+            if (typeof key === 'string' && /^-?\d+$/.test(key) && (Number(key) < 0 || Number(key) >= values.length)) {
+                throw new Error('数组下标超出范围：' + key);
+            }
+        }
+        return new Proxy(values, {
+            get(array, key, receiver) {
+                checkIndex(key);
+                return Reflect.get(array, key, receiver);
+            },
+            set(array, key, value, receiver) {
+                checkIndex(key);
+                return Reflect.set(array, key, value, receiver);
+            },
+        });
     }
 
     function parseInt32(value) {
@@ -74,11 +165,8 @@ function createSimulator() {
     }
 
     // ===== Translation Pipeline =====
-    function translateToJs(code) {
+    function translateToJs(code, entry) {
         let js = code;
-
-        // 1. Strip comments
-        js = stripComments(js);
 
         // 2. Strip using statements
         js = js.replace(/^\s*using\s+[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*;\s*/gm, '');
@@ -88,17 +176,19 @@ function createSimulator() {
 
         // 4. Find the "Program" class (has Main), extract Main body
         let mainBody = null;
+        let overloads;
         let otherCode = '';
         for (const cb of classBlocks) {
             if (cb.isProgram) {
                 mainBody = cb.mainBody;
+                overloads = cb.overloads;
             }
             otherCode += cb.jsCode + '\n';
         }
 
         // 5. Translate Main body
         if (mainBody === null && classBlocks.length) throw new Error('没有找到 Main 方法');
-        const mainJs = translateStatements(mainBody ?? js);
+        const mainJs = translateStatements(entry ?? mainBody ?? js, '', new Map(), overloads);
 
         // 6. Translate other class code (methods already translated in extractAllClasses)
         // But we still need to translate statements inside method bodies that weren't handled
@@ -183,25 +273,39 @@ function createSimulator() {
 
             const isProgram = /\bstatic\s+(?:void|int)\s+Main\s*\(/.test(maskLiterals(body));
             const result = parseClassBody(body, className, baseClass, isProgram, accessibleFields);
-            blocks.push(result);
+            blocks.push({ ...result, className, baseClass });
             classRegex3.lastIndex = braceEnd + 1;
         }
-        return blocks;
+        const named = new Map(blocks.map(block => [block.className, block]));
+        const ordered = [];
+        const seen = new Set();
+        const visiting = new Set();
+        function visit(block) {
+            if (seen.has(block.className)) return;
+            if (visiting.has(block.className)) throw new Error('继承关系不能形成循环');
+            visiting.add(block.className);
+            const base = named.get(block.baseClass);
+            if (base) visit(base);
+            seen.add(block.className);
+            visiting.delete(block.className);
+            ordered.push(block);
+        }
+        blocks.forEach(visit);
+        return ordered;
     }
 
     function parseClassBody(body, className, baseClass, isProgram, accessibleFields) {
         let mainBody = '';
-        let jsCode = '';
 
         // Extract public fields (own fields only — inherited handled via accessibleFields)
         const fields = [];
-        let stripped = body.replace(
-            /public\s+(?:int|double|string|bool|char)\s+(\w+)\s*;/g,
-            (match, name) => { fields.push(name); return ''; }
-        );
+        const stripped = body;
+        for (const [, type, name] of maskLiterals(body).matchAll(/\bpublic\s+(int|double|string|bool|char)\s+(\w+)\s*;/g)) {
+            fields.push({ type, name });
+        }
 
         // Extract methods
-        const methodRegex = /(?:public|private|protected|static)?\s*(?:virtual|override|abstract)?\s*(?:public|private|protected|static)?\s*(int|double|string|void|bool|char)\s+(\w+)\s*\(([^)]*)\)\s*\{/g;
+        const methodRegex = /(?:public|private|protected|static)?\s*(?:virtual|override|abstract)?\s*(?:public|private|protected|static)?\s*((?:int|double|string|void|bool|char|[A-Z]\w*)(?:\s*\[\s*\])?)\s+(\w+)\s*\(([^)]*)\)\s*\{/g;
         let m;
         const methods = [];
         const declarations = maskLiterals(stripped);
@@ -214,14 +318,15 @@ function createSimulator() {
             const methodBody = stripped.substring(braceStart + 1, braceEnd);
 
             const jsParams = params.split(',')
-                .map(p => p.trim().replace(/^(?:int|double|string|bool|char)\s+/, '').trim())
+                .map(p => p.trim().split(/\s+/).at(-1))
                 .filter(p => p.length > 0)
                 .join(', ');
 
             if (isProgram && methodName === 'Main') {
                 mainBody = methodBody;
             } else {
-                methods.push({ name: methodName, params: jsParams, body: translateStatements(methodBody, params) });
+                const signature = params.split(',').map(p => p.trim().split(/\s+/).slice(0, -1).join('').trim()).filter(Boolean);
+                methods.push({ name: methodName, params: jsParams, signature, source: methodBody, typedParams: params });
             }
             methodRegex.lastIndex = braceEnd + 1;
         }
@@ -241,27 +346,13 @@ function createSimulator() {
                 .map(p => p.trim().replace(/^(?:int|double|string|bool|char)\s+/, '').trim())
                 .filter(p => p.length > 0)
                 .join(', ');
-            ctorBody = translateStatements(ctorBody, typedParams);
+            ctorBody = translateStatements(ctorBody, typedParams, new Map(), undefined, accessibleFields);
             ctorRegex2.lastIndex = braceEnd + 1;
         }
 
         if (isProgram) {
-            // For Program class, emit Main body PLUS all other static methods as JS functions
-            let jsCode = '';
-            methods.forEach(meth => {
-                jsCode += `function ${meth.name}(${meth.params}) {${meth.body}}\n`;
-            });
-            return { isProgram: true, mainBody, jsCode };
-        }
-
-        // Constructor — add this. prefix to field assignments (use accessibleFields)
-        if (ctorBody) {
-            accessibleFields.forEach(fname => {
-                ctorBody = ctorBody.replace(
-                    new RegExp('(?<![.\\w$])' + fname + '\\b(?=\\s*[^\\w(]|$)', 'g'),
-                    'this.' + fname
-                );
-            });
+            const { jsCode, overloads } = emitProgramMethods(methods);
+            return { isProgram: true, mainBody, jsCode, overloads };
         }
 
         // Generate JS class
@@ -271,20 +362,14 @@ function createSimulator() {
         if (fields.length > 0 || ctorBody) {
             cls += `  constructor(${ctorParams}) {\n`;
             if (baseClass) cls += `    super();\n`;
-            fields.forEach(f => cls += `    this.${f} = null;\n`);
+            fields.forEach(({ name, type }) => cls += `    this.${name} = ${defaultValue(type)};\n`);
             if (ctorBody) cls += `    ${ctorBody}\n`;
             cls += `  }\n`;
         }
 
         // Methods - add this. prefix for all accessible field references
         methods.forEach(meth => {
-            let body = meth.body;
-            accessibleFields.forEach(fname => {
-                body = body.replace(
-                    new RegExp('(?<![.\\w$])' + fname + '\\b(?=\\s*[^\\w(]|$)', 'g'),
-                    'this.' + fname
-                );
-            });
+            const body = translateStatements(meth.source, meth.typedParams, new Map(), undefined, accessibleFields);
             cls += `  ${meth.name}(${meth.params}) {${body}}\n`;
         });
 
@@ -293,7 +378,96 @@ function createSimulator() {
     }
 
     // ===== Statement Translation =====
-    function translateStatements(code, parameters = '', inheritedTypes = new Map()) {
+    function emitProgramMethods(methods) {
+        const groups = new Map();
+        for (const method of methods) {
+            if (!groups.has(method.name)) groups.set(method.name, []);
+            groups.get(method.name).push(method);
+        }
+        const overloads = new Map([...groups].filter(([, variants]) => variants.length > 1));
+        for (const [name, variants] of overloads) {
+            variants.forEach((method, index) => { method.alias = '__overload_' + name + '_' + index; });
+        }
+        let jsCode = methods.map(method => {
+            const body = translateStatements(method.source, method.typedParams, new Map(), overloads);
+            return `function ${method.alias ?? method.name}(${method.params}) {${body}}\n`;
+        }).join('');
+        for (const [name, variants] of overloads) {
+            const choices = [...variants].sort((left, right) =>
+                left.signature.filter(type => type === 'double').length - right.signature.filter(type => type === 'double').length);
+            const branches = choices.map(({ signature, alias }) => {
+                const predicates = signature.map((type, i) => {
+                    const argument = '__args[' + i + ']';
+                    if (type === 'int') return 'Number.isInteger(' + argument + ')';
+                    if (type === 'double' || type === 'float') return 'typeof ' + argument + ' === "number"';
+                    if (type === 'bool') return 'typeof ' + argument + ' === "boolean"';
+                    if (type === 'string' || type === 'char') return 'typeof ' + argument + ' === "string"';
+                    if (type.endsWith('[]')) return 'Array.isArray(' + argument + ')';
+                    return argument + ' instanceof ' + type;
+                });
+                return 'if (' + ['__args.length === ' + signature.length, ...predicates].join(' && ') + ') return ' + alias + '(...__args);';
+            });
+            jsCode += `function ${name}(...__args) {${branches.join('\n')}\nthrow new Error("找不到适用的 ${name} 重载");}\n`;
+        }
+        return { jsCode, overloads };
+    }
+
+    function matchingParenthesis(source, start) {
+        let depth = 0;
+        for (let index = start; index < source.length; index++) {
+            if (source[index] === '(') depth++;
+            if (source[index] === ')' && --depth === 0) return index;
+        }
+        return -1;
+    }
+
+    function callArgumentTypes(source, start, end, types, literals) {
+        const parameters = [];
+        let boundary = start;
+        let depth = 0;
+        for (let index = start; index <= end; index++) {
+            const char = source[index];
+            if (index === end || (char === ',' && depth === 0)) {
+                const part = source.slice(boundary, index).trim();
+                if (!part) return parameters;
+                const literal = part.match(/^\uE000(\d+)\uE001$/);
+                const kind = literal ? (literals[literal[1]].startsWith("'") ? 'char' : 'string')
+                    : /^(?:true|false)$/.test(part) ? 'bool' : types.get(part) ?? arithmeticType(part, types);
+                parameters.push(kind);
+                boundary = index + 1;
+            } else {
+                if ('([{'.includes(char)) depth++;
+                if (')]}'.includes(char)) depth--;
+            }
+        }
+        return parameters;
+    }
+
+    function resolveOverloads(code, types, literals, overloads) {
+        if (!overloads?.size) return code;
+        return code.replace(/(?<![\w.$])(\w+)(?=\s*\()/g, (match, name, offset) => {
+            const variants = overloads.get(name);
+            if (!variants) return match;
+            const start = code.indexOf('(', offset + name.length);
+            const end = matchingParenthesis(code, start);
+            if (end === -1) return match;
+            const args = callArgumentTypes(code, start + 1, end, types, literals);
+            if (args.includes(undefined)) return match;
+            const ranked = variants.filter(method => method.signature.length === args.length)
+                .map(method => ({
+                    method,
+                    rank: method.signature.reduce((score, type, index) => score + (type === args[index] ? 0
+                        : type === 'double' && ['int', 'float'].includes(args[index]) ? 1 : Infinity), 0),
+                })).sort((a, b) => a.rank - b.rank);
+            return ranked[0]?.rank < (ranked[1]?.rank ?? Infinity) ? ranked[0].method.alias : match;
+        });
+    }
+
+    function defaultValue(type) {
+        return { int: '0', double: '0', bool: 'false', char: '"\\0"' }[type] ?? 'null';
+    }
+
+    function translateStatements(code, parameters = '', inheritedTypes = new Map(), overloads, fields = []) {
         const literals = [];
         let js = '';
         for (let i = 0; i < code.length;) {
@@ -304,10 +478,19 @@ function createSimulator() {
             i = end;
         }
         const types = new Map(inheritedTypes);
-        for (const [, type, name, initial] of `${parameters};${js}`.matchAll(/\b(int|double|string|bool|char|var|float)\s+([A-Za-z_]\w*)(?:\s*=\s*([^;\n]+))?/g)) {
-            types.set(name, type === 'var' ? numericType(initial?.trim() ?? '', types) : type);
+        for (const [, type, array, name, initial] of `${parameters};${js}`.matchAll(/\b(int|double|string|bool|char|var|float)(\s*\[\s*\])?\s+([A-Za-z_]\w*)(?:\s*=\s*([^;\n]+))?/g)) {
+            types.set(name, type === 'var' ? arithmeticType(initial?.trim() ?? '', types) : type + (array ? '[]' : ''));
+            const literal = initial?.trim().match(/^\uE000(\d+)\uE001$/);
+            const isText = literal && !literals[literal[1]].startsWith("'");
+            if (literal && (array || (isText && !['string', 'var'].includes(type)))) {
+                throw new Error('类型不匹配：不能把文本赋给 ' + type + (array ? '[]' : '') + ' 变量 ' + name);
+            }
             for (const [, next] of (initial ?? '').matchAll(/,\s*([A-Za-z_]\w*)\s*=/g)) types.set(next, type);
         }
+        for (const condition of js.matchAll(/\b(?:if|while)\s*\(\s*([^()]+)\s*\)/g)) {
+            if (arithmeticType(condition[1], types)) throw new Error('条件表达式必须是 bool 值');
+        }
+        js = resolveOverloads(js, types, literals, overloads);
 
         // const int X = val; → const X = val;
         js = js.replace(/\bconst\s+(?:int|double|string|bool|char)\s+(\w+)\s*=/g, 'const $1 =');
@@ -317,7 +500,7 @@ function createSimulator() {
         js = js.replace(/\b(int|double|string|bool|char)\s+(\w+)\s*;/g, 'let $2;');
 
         // Custom type variable declarations
-        js = js.replace(/\b([A-Z]\w*)\s+(\w+)\s*=\s*new\s+/g, 'let $2 = new ');
+        js = js.replace(/\b[A-Z]\w*\s+(\w+)\s*=/g, 'let $1 =');
         js = js.replace(/\b([A-Z]\w*)\s+(\w+)\s*;(?!\s*[=:])/g, 'let $2;');
         // Custom type array declaration: Student[] students = ... → let students = ...
         js = js.replace(/\b([A-Z]\w*)\[\]\s+(\w+)\s*=/g, 'let $2 =');
@@ -325,28 +508,33 @@ function createSimulator() {
         js = js.replace(/\b([A-Z]\w*)\s+(\w+)\s*=\s*(\w+)\s*\[/g, 'let $2 = $3[');
 
         // Array declaration with initializer: int[] x = { ... }; → let x = [...];
-        js = js.replace(/\b(?:int|double|string|bool|char)\[\]\s+(\w+)\s*=\s*\{/g, 'let $1 = [');
+        js = js.replace(/\b(?:int|double|string|bool|char)\s*\[\s*\]\s+(\w+)\s*=\s*\{([^{}]*)\}/g, 'let $1 = __array([$2])');
+        // Explicit and inferred array creation with the same initializer syntax.
+        js = js.replace(/\bnew\s*(?:(?:int|double|string|bool|char)\s*)?\[\s*\]\s*\{([^{}]*)\}/g, '__array([$1])');
         // Array declaration other: int[] x = expr; → let x = expr;
-        js = js.replace(/\b(?:int|double|string|bool|char)\[\]\s+(\w+)\s*=/g, 'let $1 =');
+        js = js.replace(/\b(?:int|double|string|bool|char)\s*\[\s*\]\s+(\w+)\s*=/g, 'let $1 =');
+        const listType = '(?:System\\.Collections\\.Generic\\.)?List\\s*<\\s*\\w+\\s*>';
+        const lists = new Set();
+        for (const [, name] of `${parameters};${js}`.matchAll(new RegExp(listType + '\\s+(\\w+)', 'g'))) lists.add(name);
+        for (const [, name] of js.matchAll(new RegExp('\\bvar\\s+(\\w+)\\s*=\\s*new\\s+' + listType, 'g'))) lists.add(name);
+        js = js.replace(new RegExp(listType + '\\s+(\\w+)\\s*=', 'g'), 'let $1 =');
+        js = js.replace(new RegExp('\\bnew\\s+' + listType + '\\s*(?:\\(\\s*\\))?\\s*\\{', 'g'), '[');
+        js = js.replace(new RegExp('\\bnew\\s+' + listType + '\\s*\\(\\s*\\)', 'g'), '[]');
         // Array initializer closing } → ] (find balanced)
         js = convertArrayInitClosing(js);
         // new int[n] / new Student[n] → new Array(n)
         js = js.replace(/\bnew\s+(int|double|string|bool|char|[A-Z]\w*)\[\s*(\w+)\s*\]/g, (_, type, length) => {
-            const value = { int: '0', double: '0', bool: 'false', char: '"\\0"' }[type] ?? 'null';
-            return `new Array(${length}).fill(${value})`;
+            return `__array(new Array(${length}).fill(${defaultValue(type)}))`;
         });
 
         // foreach → for...of (支持基本类型和自定义类型)
         js = js.replace(/\bforeach\s*\(\s*(?:int|double|string|bool|char|[A-Z]\w*)\s+(\w+)\s+in\s+(\w+)\s*\)/g,
             'for (const $1 of $2)');
 
-        // List<int> nums = new List<int>(); → let nums = [];
-        js = js.replace(/(?:List|System\.Collections\.Generic\.List)<\w+>\s+(\w+)\s*=\s*new\s+(?:List|System\.Collections\.Generic\.List)<\w+>\s*\(\s*\)/g,
-            'let $1 = []');
         // nums.Add(x) → nums.push(x)
-        js = js.replace(/(\w+)\.Add\s*\(/g, '$1.push(');
+        js = js.replace(/(\w+)\.Add\s*\(/g, (match, name) => lists.has(name) ? name + '.push(' : match);
         // nums.Count → nums.length
-        js = js.replace(/(\w+)\.Count\b/g, '$1.length');
+        js = js.replace(/(\w+)\.Count\b/g, (match, name) => lists.has(name) ? name + '.length' : match);
 
         // String methods
         js = js.replace(/\.ToUpper\(\)/g, '.toUpperCase()');
@@ -354,7 +542,7 @@ function createSimulator() {
         js = js.replace(/\.Contains\(/g, '.includes(');
         js = js.replace(/([A-Za-z_]\w*|\uE000\d+\uE001)((?:\.(?:toUpperCase|toLowerCase)\(\))*)\.Replace\s*\(\s*([^,()]+),\s*([^()]+)\)/g, '__replace($1$2, $3, $4)');
         js = js.replace(/\.Replace\(/g, '.replaceAll(');
-        js = js.replace(/\.Substring\(\s*(\w+)\s*,\s*(\w+)\s*\)/g, '.slice($1, $1 + $2)');
+        js = js.replace(/(?<![.\w$])(\w+|\uE000\d+\uE001)\.Substring\s*\(/g, '__substring($1, ');
         js = js.replace(/\.Length\b/g, '.length');
         js = js.replace(/\.Split\s*\(/g, '.split(');
         js = js.replace(/\bstring\.Join\s*\(/g, '__join(');
@@ -388,37 +576,87 @@ function createSimulator() {
             }).join(' ');
             return `(()=>{const __o=new ${cls}();${stmts} return __o;})()`;
         });
+        js = js.replace(/(\uE000(\d+)\uE001)\s*\+\s*([A-Za-z_]\w*(?:\.\w+)*)(?![\w.])(?!\s*\()/g,
+            (match, literal, index, value) => literals[index].startsWith("'") ? match : literal + ' + __format(' + value + ')');
+        const unshadowedFields = fields.filter(name => !types.has(name)
+            && !parameters.split(',').some(param => param.trim().split(/\s+/).at(-1) === name));
+        for (const name of unshadowedFields) {
+            js = js.replace(new RegExp('(?<![.\\w$])' + name + '\\b(?!\\s*\\()', 'g'), 'this.' + name);
+        }
 
         return js.replace(/\uE000(\d+)\uE001/g, (_, index) => {
             const literal = literals[index];
-            return literal.startsWith('$"') ? translateInterpolation(literal, types) : literal;
+            return literal.startsWith('$"') ? translateInterpolation(literal, types, overloads, unshadowedFields) : literal;
         });
     }
 
+    const number = '(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
+    const atom = '(?:' + number + '|[A-Za-z_]\\w*(?:\\[\\s*\\w+\\s*\\])?|\\uE010\\d+\\uE011)';
+    const signedAtom = '[+-]?\\s*' + atom;
+    const arithmetic = signedAtom + '(?:\\s*[+*/%\\-]\\s*' + signedAtom + ')*';
+
     function numericType(operand, types) {
-        if (/^[+-]?\d+$/.test(operand)) return 'int';
-        if (/^[+-]?(?:\d+\.\d*|\.\d+|\d+[eE][+-]?\d+)$/.test(operand)) return 'double';
-        return types.get(operand.replace(/^[+-]/, ''));
+        const value = operand.trim().replace(/^[+-]\s*/, '');
+        if (/^\d+$/.test(value)) return 'int';
+        if (new RegExp('^' + number + '$').test(value)) return 'double';
+        const item = value.match(/^(\w+)\s*\[/);
+        if (item) return types.get(item[1])?.match(/^(int|double|float)\[\]$/)?.[1];
+        const type = types.get(value);
+        return ['int', 'float', 'double'].includes(type) ? type : undefined;
+    }
+
+    function arithmeticType(expression, types) {
+        const value = expression.trim().replace(/^\(([^()]*)\)$/, '$1');
+        if (!new RegExp('^' + arithmetic + '$').test(value)) return undefined;
+        const parts = value.match(new RegExp(signedAtom, 'g'));
+        const inferred = parts.map(part => numericType(part, types));
+        if (inferred.includes(undefined)) return undefined;
+        return inferred.every(type => type === 'int') ? 'int' : 'double';
     }
 
     function translateDivision(code, types) {
-        const operand = '(?:[A-Za-z_]\\w*|\\d+(?:\\.\\d*)?(?:[eE][+-]?\\d+)?)';
-        const chain = new RegExp(`(?<![\\w.$\\uE000])${operand}(?:\\s*[*/%]\\s*[+-]?${operand})+(?![\\w.$\\uE001])`, 'g');
-        return code.replace(chain, expression => {
-            if (!expression.includes('/')) return expression;
-            const tokens = expression.replace(/\s+/g, '').split(/([*/%])/);
-            let combined = tokens[0];
-            let type = numericType(combined, types);
-            for (let i = 1; i < tokens.length; i += 2) {
-                const operator = tokens[i], right = tokens[i + 1];
-                const rightType = numericType(right, types);
-                if (!['int', 'double', 'float'].includes(type) || !['int', 'double', 'float'].includes(rightType)) return expression;
-                const bothIntegers = type === 'int' && rightType === 'int';
-                combined = operator === '/' && bothIntegers ? `__intDiv(${combined}, ${right})` : `(${combined} ${operator} ${right})`;
-                type = bothIntegers ? 'int' : 'double';
-            }
-            return combined;
-        });
+        const chain = new RegExp(`(?<![\\w.$\\uE000])${atom}(?:\\s*[*/%]\\s*${signedAtom})+(?![\\w.$\\uE001(])`, 'g');
+        const token = new RegExp('[*/%]|' + signedAtom, 'g');
+        const numericGroups = [];
+        const group = new RegExp(`(?<![\\w.$\\uE000])\\(\\s*(${arithmetic})\\s*\\)`, 'g');
+
+        function translateChains(source) {
+            return source.replace(chain, expression => {
+                if (!expression.includes('/')) return expression;
+                const tokens = expression.match(token).map(part => part.trim());
+                let combined = tokens[0];
+                let type = numericType(combined, types);
+                for (let i = 1; i < tokens.length; i += 2) {
+                    const operator = tokens[i];
+                    const right = tokens[i + 1];
+                    const rightType = numericType(right, types);
+                    if (!type || !rightType) return expression;
+                    const bothIntegers = type === 'int' && rightType === 'int';
+                    combined = operator === '/' && bothIntegers
+                        ? `__intDiv(${combined}, ${right})` : `(${combined} ${operator} ${right})`;
+                    type = bothIntegers ? 'int' : 'double';
+                }
+                return combined;
+            });
+        }
+
+        let previous;
+        do {
+            previous = code;
+            code = previous.replace(group, (match, expression) => {
+                const type = arithmeticType(expression, types);
+                if (!type) return match;
+                const placeholder = `\uE010${numericGroups.length}\uE011`;
+                numericGroups.push('(' + translateChains(expression) + ')');
+                types.set(placeholder, type);
+                return placeholder;
+            });
+        } while (code !== previous);
+
+        function restore(source) {
+            return source.replace(/\uE010(\d+)\uE011/g, (_, index) => restore(numericGroups[index]));
+        }
+        return restore(translateChains(code));
     }
 
     /**
@@ -506,10 +744,10 @@ function createSimulator() {
                 i = end;
             }
         }
-        throw new Error('字符串缺少结束引号或插值括号');
+        throw sourceError('字符串缺少结束引号或插值括号', start);
     }
 
-    function translateInterpolation(literal, types) {
+    function translateInterpolation(literal, types, overloads, fields) {
         const text = literal.slice(2, -1);
         let result = '';
         for (let i = 0; i < text.length; i++) {
@@ -524,7 +762,7 @@ function createSimulator() {
             } else if (char === '{') {
                 const end = findMatchingBrace(text, i);
                 if (end < 0) throw new Error('插值表达式缺少右括号');
-                const expression = translateStatements(text.slice(i + 1, end), '', types);
+                const expression = translateStatements(text.slice(i + 1, end), '', types, overloads, fields);
                 result += '${__format(' + expression + ')}';
                 i = end;
             } else {
@@ -547,13 +785,14 @@ function createSimulator() {
                 const newline = code.indexOf('\n', i);
                 const end = newline < 0 ? code.length : newline;
                 onComment(code.slice(i + 2, end));
+                result += code.slice(i, end).replace(/[^\r\n]/g, ' ');
                 i = end;
             } else if (code.startsWith('/*', i)) {
                 const closing = code.indexOf('*/', i + 2);
-                if (closing < 0) throw new Error('块注释缺少结束符 */');
+                if (closing < 0) throw sourceError('块注释缺少结束符 */', i, i + 2);
                 const comment = code.slice(i + 2, closing);
                 onComment(comment);
-                result += ' ' + comment.replace(/[^\n]/g, '');
+                result += code.slice(i, closing + 2).replace(/[^\r\n]/g, ' ');
                 i = closing + 2;
             } else {
                 result += code[i++];
@@ -581,18 +820,49 @@ function createSimulator() {
         return found;
     }
 
-    function checkOutput(actual, expected) {
+    function normalizeOutput(text) {
         // 规范化：统一换行为 \n → 合并连续空白为单个空格（但保留换行）→ 去首尾空白
         // 这样对"多了个空行""行尾多了空格""中间多打了个空格"等小白常见笔误容错
-        const n = s => s.replace(/\r\n/g, '\n')
+        return text.replace(/\r\n/g, '\n')
                         .replace(/[ \t]+/g, ' ')        // 连续空格/制表符 → 单空格
                         .replace(/ *\n */g, '\n')        // 换行两侧空格去掉
                         .replace(/\n{2,}/g, '\n')        // 连续空行 → 单换行
                         .trim();
-        return n(actual) === n(expected);
     }
 
-    return { run, checkOutput, hasComment };
+    function checkOutput(actual, expected) {
+        return normalizeOutput(actual) === normalizeOutput(expected);
+    }
+
+    function inspect(code) {
+        const source = stripComments(code);
+        const expressions = [];
+        for (let index = 0; index < source.length;) {
+            const end = literalEnd(source, index);
+            if (end === index) index++;
+            else {
+                if (source.startsWith('$"', index)) {
+                    for (let cursor = index + 2; cursor < end - 1; cursor++) {
+                        if (source[cursor] === '\\' || source.startsWith('{{', cursor)) { cursor++; continue; }
+                        if (source[cursor] !== '{') continue;
+                        const closing = findMatchingBrace(source, cursor);
+                        expressions.push(maskLiterals(stripComments(source.slice(cursor + 1, closing))));
+                        cursor = closing;
+                    }
+                }
+                index = end;
+            }
+        }
+        const masked = maskLiterals(source);
+        return {
+            withoutComments: source,
+            masked,
+            code: [masked, ...expressions].join('\n'),
+            interpolation: expressions.length > 0,
+        };
+    }
+
+    return { run, checkOutput, normalizeOutput, hasComment, inspect };
 }
 
 const CodeRunner = (() => {
@@ -615,10 +885,10 @@ const CodeRunner = (() => {
         parent.postMessage({ type: 'ready' }, '*');
     }
 
-    function run(code, inputs = [], { signal } = {}) {
-        if (typeof document === 'undefined') return simulator.run(code, inputs);
+    function run(code, inputs = [], { signal, entry } = {}) {
         if (signal?.aborted) return Promise.resolve({ status: 'cancelled', output: '' });
-        const source = `const simulator = (${createSimulator})(); self.onmessage = async ({data}) => postMessage(await simulator.run(data.code, data.inputs));`;
+        if (typeof document === 'undefined') return simulator.run(code, inputs, entry);
+        const source = `const simulator = (${createSimulator})(); self.onmessage = async ({data}) => postMessage(await simulator.run(data.code, data.inputs, data.entry));`;
         const frame = document.createElement('iframe');
         frame.hidden = true;
         frame.title = '代码运行器';
@@ -636,7 +906,7 @@ const CodeRunner = (() => {
 
             function onMessage(event) {
                 if (event.source !== frame.contentWindow) return;
-                if (event.data?.type === 'ready') frame.contentWindow.postMessage({ type: 'run', request: { code, inputs } }, '*');
+                if (event.data?.type === 'ready') frame.contentWindow.postMessage({ type: 'run', request: { code, inputs, entry } }, '*');
                 if (event.data?.type === 'result') finish(event.data.result);
             }
 
@@ -649,5 +919,8 @@ const CodeRunner = (() => {
         });
     }
 
-    return { run, checkOutput: simulator.checkOutput, hasComment: simulator.hasComment };
+    return {
+        run, checkOutput: simulator.checkOutput, normalizeOutput: simulator.normalizeOutput,
+        hasComment: simulator.hasComment, inspect: simulator.inspect,
+    };
 })();

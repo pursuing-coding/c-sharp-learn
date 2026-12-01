@@ -2,6 +2,8 @@
     const $ = id => document.getElementById(id);
     const allLessons = getAllLessonsFlat();
     const knownIds = new Set(allLessons.map(item => item.id));
+    const finalLessonId = 'c13l3';
+    const firstLocalIndex = allLessons.findIndex(item => item.id === 'c8l1');
     const sidebar = $('sidebar');
     const sidebarBody = $('sidebarBody');
     const catalogButton = $('btnCatalog');
@@ -10,23 +12,26 @@
     const answerButton = $('btnAnswer');
     const dialog = $('focusModal');
     const toast = $('toast');
+    const projectBridge = $('projectBridge');
+    const hintPanel = $('hintPanel');
+    const hintButton = $('btnHint');
 
-    const main = {
+    const view = {
         editor: $('codeInput'), output: $('outputContent'), run: $('btnRun'), status: $('runStatus'),
-        inputArea: $('inputArea'), input: $('stdinInput'), submit: $('btnSubmitInput'), inputHint: $('inputHint')
-    };
-    const focus = {
-        editor: $('focusCodeInput'), output: $('focusOutputContent'), run: $('focusRun'), status: $('focusRunStatus'),
-        inputArea: $('focusInputArea'), input: $('focusStdinInput'), submit: $('focusSubmitInput'), inputHint: $('focusInputHint')
+        inputArea: $('inputArea'), input: $('stdinInput'), submit: $('btnSubmitInput'), inputHint: $('inputHint'),
+        outputArea: $('outputArea'), outputState: $('outputState'), difference: $('outputDifference'), clear: $('btnClearOutput')
     };
 
     let currentIndex = 0;
     let activeRun = null;
     let toastTimer;
     let focusOpener;
-    let storageNoticeShown = false;
-    let loadedSource;
-    let resetAt = Storage.load().resetAt;
+    let loadedDraft = null;
+    let composing = false;
+    let progressSignature;
+    let resetAt = Storage.getResetAt();
+    let diagnostic;
+    let retryCase;
 
     function currentLesson() {
         return allLessons[currentIndex].lesson;
@@ -56,14 +61,40 @@
     }
 
     function saveDraft(view) {
-        if (Storage.load().resetAt !== resetAt) {
+        if (Storage.getResetAt() !== resetAt) {
             syncStoredProgress();
             return;
         }
-        loadedSource = view.editor.value;
-        if (Storage.saveCode(currentLesson().id, loadedSource) || storageNoticeShown) return;
-        storageNoticeShown = true;
-        showToast('浏览器存储当前不可用，本次编辑只在此页面保留。', 'warn');
+        const id = currentLesson().id;
+        const previous = loadedDraft;
+        const pending = Storage.hasPendingDraft(id, resetAt);
+        loadedDraft = view.editor.value;
+        if (previous === loadedDraft && !pending) return;
+        const saved = Storage.saveCode(id, loadedDraft, resetAt, previous);
+        if (!saved && !pending) showToast('草稿暂存在此页，可能有另一页的改动或浏览器暂时无法保存。', 'warn');
+        updateDraftState();
+    }
+
+    function updateDraftState() {
+        const { status } = Storage.draftState(currentLesson().id, resetAt);
+        const label = { empty: '', saved: '草稿已保存', pending: '仅存于此页', conflict: '有两份草稿' }[status];
+        const state = $('draftState');
+        if (state.textContent !== label) state.textContent = label;
+        state.dataset.status = status;
+        const button = $('btnDownloadDraft');
+        button.title = status === 'conflict' ? '下载两份草稿' : '下载当前代码';
+        button.setAttribute('aria-label', button.title);
+    }
+
+    function download(blob, filename) {
+        const anchor = document.createElement('a');
+        anchor.href = URL.createObjectURL(blob);
+        anchor.download = filename;
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+        const url = anchor.href;
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
     }
 
     function setCatalog(open, returnFocus = false) {
@@ -72,8 +103,12 @@
         if (returnFocus) catalogButton.focus();
     }
 
-    function renderProgress() {
-        const completed = new Set(Storage.load().completedLessons.filter(id => knownIds.has(id)));
+    function renderProgress(progress = Storage.load()) {
+        const completed = new Set(progress.completedLessons.filter(id => knownIds.has(id)));
+        const signature = `${currentIndex}:${[...completed].sort().join(',')}`;
+        if (signature === progressSignature) return;
+        progressSignature = signature;
+        const activeButton = sidebarBody.contains(document.activeElement) ? document.activeElement.dataset.idx : null;
         const currentId = allLessons[currentIndex].id;
         const indices = new Map(allLessons.map((item, index) => [item.id, index]));
         sidebarBody.innerHTML = CHAPTERS_DATA.map(stage => {
@@ -93,6 +128,7 @@
             }).join('');
             return `<div class="sb-stage">${stage.stage}</div>${chapters}`;
         }).join('');
+        if (activeButton !== null) sidebarBody.querySelector(`button[data-idx="${activeButton}"]`)?.focus({ preventScroll: true });
         const percent = Math.round(completed.size / allLessons.length * 100);
         $('progressFill').style.width = percent + '%';
         $('progressText').textContent = `${completed.size}/${allLessons.length}`;
@@ -103,6 +139,14 @@
         const atEnd = nextIndex === allLessons.length;
         $('btnNext').disabled = atEnd || !isUnlocked(nextIndex, completed);
         $('btnNext').title = atEnd ? '已到最后一关' : $('btnNext').disabled ? '完成本关后解锁' : '下一关 Alt+→';
+        projectBridge.hidden = currentId !== finalLessonId || !completed.has(finalLessonId);
+        renderOutputActions();
+    }
+
+    function setHint(open, returnFocus = false) {
+        hintPanel.hidden = !open;
+        hintButton.setAttribute('aria-expanded', String(open));
+        if (returnFocus) hintButton.focus();
     }
 
     function closeAnswer(returnFocus = false) {
@@ -113,16 +157,61 @@
 
     function openAnswer() {
         const lesson = currentLesson();
-        Storage.markUsedAnswer(lesson.id);
+        Storage.markUsedAnswer(lesson.id, resetAt);
         $('answerCode').textContent = lesson.answer;
         answerPanel.hidden = false;
         answerButton.setAttribute('aria-expanded', 'true');
         $('btnCloseAnswer').focus();
     }
 
-    function showOutput(view, text, isError = false) {
+    function showOutput(view, text, isError = false, state = text ? 'result' : 'idle') {
+        view.outputArea.dataset.state = state;
         view.output.textContent = text;
+        $('outputLabel').textContent = '输出';
         view.output.classList.toggle('has-error', isError);
+        view.outputState.textContent = '';
+        view.clear.disabled = !text;
+        showDifference(view, '');
+        setDiagnostic();
+    }
+
+    function showDifference(view, message) {
+        view.difference.hidden = !message;
+        view.difference.textContent = message;
+    }
+
+    function markEdited(view) {
+        const previous = Boolean(view.output.textContent);
+        view.outputArea.dataset.state = previous ? 'stale' : 'idle';
+        view.outputState.textContent = previous ? '代码有改动 · 显示上次结果' : '当前代码尚未运行';
+        showDifference(view, '');
+        setDiagnostic();
+        setStatus(view);
+    }
+
+    function refreshEditor(offset) {
+        view.editor.dispatchEvent(new CustomEvent('editor-refresh', { detail: { offset } }));
+    }
+
+    function setDiagnostic(value) {
+        diagnostic = value;
+        if (value) view.editor.dataset.diagnosticLine = value.line;
+        else delete view.editor.dataset.diagnosticLine;
+        refreshEditor();
+        renderOutputActions();
+    }
+
+    function renderOutputActions() {
+        const locate = $('btnLocateError');
+        const replay = $('btnReplayCase');
+        const project = $('btnContinueProject');
+        locate.hidden = !diagnostic;
+        if (diagnostic) locate.textContent = `定位第 ${diagnostic.line} 行`;
+        replay.hidden = !retryCase || Boolean(activeRun);
+        project.hidden = projectBridge.hidden || (!focusModeOpen() && (
+            projectBridge.open || view.outputArea.dataset.state !== 'result'
+        ));
+        $('outputActions').hidden = locate.hidden && replay.hidden && project.hidden;
     }
 
     function setStatus(view, message = '', state = '') {
@@ -143,6 +232,10 @@
         controller.abort();
         setRunning(view, false);
         setStatus(view, announce ? '已停止' : '');
+        if (view.outputArea.dataset.state === 'running') {
+            view.outputArea.dataset.state = view.output.textContent ? 'result' : 'idle';
+        }
+        renderOutputActions();
     }
 
     function loadLesson(index) {
@@ -152,15 +245,35 @@
         const lesson = currentLesson();
         $('lessonTitle').textContent = lesson.title;
         $('stepIndicator').textContent = `${index + 1}/${allLessons.length}`;
-        tutorial.innerHTML = lesson.content;
+        const [guide, task = ''] = lesson.content.split('<h3>任务</h3>');
+        $('lessonTask').hidden = !task;
+        $('lessonTaskContent').innerHTML = task;
+        $('lessonGuide').innerHTML = guide;
+        $('focusTaskContent').innerHTML = task;
+        $('focusTask').open = false;
+        $('localRun').hidden = index < firstLocalIndex;
+        $('localRun').open = false;
+        $('localCommand').textContent = 'dotnet ' + lesson.id + '.cs';
+        projectBridge.open = false;
+        setHint(false);
+        $('hintText').textContent = lesson.hint;
+        const example = $('lessonGuide').querySelector('pre')?.textContent;
+        $('hintExample').hidden = !example;
+        $('hintExample').open = false;
+        $('hintExampleCode').textContent = example ?? '';
         tutorial.scrollTop = 0;
-        loadedSource = Storage.getCode(lesson.id) ?? lesson.starterCode;
-        main.editor.value = loadedSource;
-        showOutput(main, '');
-        setStatus(main);
+        document.querySelector('.workspace').scrollTop = 0;
+        loadedDraft = Storage.getCode(lesson.id, resetAt);
+        view.editor.value = loadedDraft ?? lesson.starterCode;
+        view.editor.scrollTop = 0;
+        view.editor.scrollLeft = 0;
+        retryCase = null;
+        showOutput(view, '');
+        updateDraftState();
+        setStatus(view);
         closeAnswer();
         renderProgress();
-        Storage.setLastLesson(lesson.id);
+        Storage.setLastLesson(lesson.id, resetAt);
         sidebarBody.querySelector('[aria-current="step"]')?.scrollIntoView({ block: 'nearest' });
         return true;
     }
@@ -193,29 +306,14 @@
         });
     }
 
-    async function grade(lesson, code, result, inputs, signal) {
-        if (lesson.requiresComment && !CodeRunner.hasComment(code)) return '请添加一条注释并保持输出不变';
-        if (lesson.echoPrefix) {
-            if (inputs.length !== 1 || !CodeRunner.checkOutput(result.output, lesson.echoPrefix + inputs[0])) {
-                return '请读取一行输入并按题目格式原样输出';
-            }
-            const sample = inputs[0] === '测试' ? '你好 C#' : '测试';
-            const checked = await CodeRunner.run(code, [sample], { signal });
-            return checked.status === 'success' && CodeRunner.checkOutput(checked.output, lesson.echoPrefix + sample)
-                ? '' : '换一组输入后输出不符，请使用读到的内容';
-        }
-        return CodeRunner.checkOutput(result.output, lesson.expectedOutput) ? '' : '输出与任务要求不符';
-    }
-
-    async function run(view) {
+    async function run(view, sample = null) {
         if (activeRun?.view === view) {
             cancelRun({ announce: true });
             return;
         }
         const lesson = currentLesson();
         const code = view.editor.value;
-        const stored = Storage.load();
-        if (stored.resetAt !== resetAt || (stored.codeHistory[lesson.id] ?? lesson.starterCode) !== loadedSource) {
+        if (Storage.getResetAt() !== resetAt || Storage.getCode(lesson.id, resetAt) !== loadedDraft) {
             syncStoredProgress();
             return;
         }
@@ -228,16 +326,17 @@
         const session = { view, controller };
         activeRun = session;
         const { signal } = controller;
-        const inputs = [];
+        const inputs = sample ? [...sample.inputs] : [];
+        retryCase = sample;
         setRunning(view, true);
         setStatus(view, '运行中');
-        showOutput(view, '');
-        if (Storage.getCode(lesson.id) !== code) saveDraft(view);
+        showOutput(view, '', false, 'running');
+        if (loadedDraft !== code) saveDraft(view);
 
         try {
-            let result = await CodeRunner.run(code, inputs, { signal });
-            while (result.status === 'input' && !signal.aborted && inputs.length < 32) {
-                showOutput(view, result.output);
+            let result = sample ? await Grader.runCase(code, sample, signal) : await CodeRunner.run(code, inputs, { signal });
+            while (!sample && result.status === 'input' && !signal.aborted && inputs.length < 32) {
+                showOutput(view, result.output, false, 'running');
                 setStatus(view, '等待输入');
                 const value = await waitForInput(view, inputs.length + 1, signal);
                 if (value === null || signal.aborted) return;
@@ -246,31 +345,48 @@
                 setStatus(view, '运行中');
                 result = await CodeRunner.run(code, inputs, { signal });
             }
-            if (signal.aborted || activeRun !== session || Storage.load().resetAt !== resetAt) return;
-            if (result.status === 'input') result = { status: 'error', output: '输入超过 32 行，请检查循环结束条件。' };
+            if (signal.aborted || activeRun !== session || Storage.getResetAt() !== resetAt) return;
+            if (!sample && result.status === 'input') result = { status: 'error', output: '输入超过 32 行，请检查循环结束条件。' };
             showOutput(view, result.output || '（无输出）', result.status !== 'success');
+            setDiagnostic(result.diagnostic);
+            if (sample) {
+                $('outputLabel').textContent = '用例输出';
+                const note = Grader.compareCase(result, sample);
+                setStatus(view, note ? '这个用例未通过' : '这个用例已通过', note ? 'err' : 'ok');
+                if (note) showDifference(view, note.details ?? '');
+                return;
+            }
             if (result.status !== 'success') {
-                setStatus(view, '运行出错', 'err');
+                setStatus(view, result.kind === 'compile' ? '语法检查未通过' : '运行出错', 'err');
+                return;
+            }
+            if (lesson.starterRunMessage && code === lesson.starterCode) {
+                setStatus(view, lesson.starterRunMessage);
                 return;
             }
 
-            const note = await grade(lesson, code, result, inputs, signal);
+            setStatus(view, '正在验证');
+            const note = await Grader.evaluate(lesson, code, result, inputs, signal);
             if (signal.aborted || activeRun !== session) return;
-            const latest = Storage.load();
-            if (latest.resetAt !== resetAt || (latest.codeHistory[lesson.id] ?? lesson.starterCode) !== code) {
+            if (Storage.getResetAt() !== resetAt || Storage.getCode(lesson.id, resetAt) !== code) {
                 syncStoredProgress();
                 return;
             }
             if (note) {
-                setStatus(view, note, 'err');
+                retryCase = note.replay ?? null;
+                if (retryCase?.additional) $('outputLabel').textContent = '本次运行输出';
+                setStatus(view, note.message, 'err');
+                showDifference(view, note.details ?? '');
                 return;
             }
             setStatus(view, '已通过', 'ok');
-            if (!Storage.isCompleted(lesson.id)) {
-                const usedAnswer = Storage.hasUsedAnswer(lesson.id);
-                Storage.completeLesson(lesson.id, usedAnswer ? 0 : 1);
+            if (!Storage.isCompleted(lesson.id, resetAt)) {
+                const usedAnswer = Storage.hasUsedAnswer(lesson.id, resetAt);
+                const saved = Storage.completeLesson(lesson.id, usedAnswer ? 0 : 1, resetAt);
                 renderProgress();
-                showToast(usedAnswer ? '已通过，查看过参考答案，本关不计星' : '通关！获得一颗星');
+                showToast(saved
+                    ? (usedAnswer ? '已通过，查看过参考答案，本关不计星' : '通关！获得一颗星')
+                    : '本关已通过，进度暂存在此页。', saved ? 'ok' : 'warn');
             }
         } catch (error) {
             if (activeRun !== session) return;
@@ -280,58 +396,108 @@
             if (activeRun === session) {
                 activeRun = null;
                 setRunning(view, false);
+                renderOutputActions();
             }
         }
     }
 
-    function copyOutput(from, to) {
-        showOutput(to, from.output.textContent, from.output.classList.contains('has-error'));
-        to.status.textContent = from.status.textContent;
-        to.status.className = from.status.className;
+    function focusModeOpen() {
+        return dialog.matches(':modal');
     }
 
     function openFocus(event) {
-        cancelRun({ announce: true });
+        if (focusModeOpen()) return;
         closeAnswer();
         setCatalog(false);
         focusOpener = event?.currentTarget ?? document.activeElement;
         $('focusTitle').textContent = currentLesson().title;
-        focus.editor.value = main.editor.value;
-        copyOutput(main, focus);
+        dialog.close();
+        dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('aria-label', '专注模式');
         dialog.showModal();
-        focus.editor.focus();
+        const target = view.inputArea.hidden ? view.editor : view.input;
+        target.focus({ preventScroll: true });
+        renderOutputActions();
     }
 
     function closeFocus() {
-        if (!dialog.open) return;
-        cancelRun({ announce: true });
-        main.editor.value = focus.editor.value;
-        copyOutput(focus, main);
+        if (!focusModeOpen()) return;
         dialog.close();
-        if (focusOpener && focusOpener !== document.body) focusOpener.focus();
-        else $('btnFocus').focus();
+        dialog.setAttribute('role', 'region');
+        dialog.setAttribute('aria-label', '代码编辑器');
+        dialog.show();
+        const target = view.inputArea.hidden
+            ? (focusOpener && focusOpener !== document.body ? focusOpener : $('btnFocus'))
+            : view.input;
+        target.focus({ preventScroll: true });
+        renderOutputActions();
     }
 
-    function resetEditor(view) {
+    function replaceEditorCode(view, code) {
         cancelRun();
-        view.editor.value = currentLesson().starterCode;
+        retryCase = null;
+        const editor = view.editor;
+        editor.focus({ preventScroll: true });
+        if (editor.value !== code) editRange(editor, 0, editor.value.length, code, 0);
         showOutput(view, '');
         setStatus(view);
-        saveDraft(view);
-        view.editor.focus();
     }
 
-    function editRange(editor, start, end, replacement, cursor) {
+    function editRange(editor, start, end, replacement, selectionStart, selectionEnd = selectionStart, direction = 'none') {
         editor.setSelectionRange(start, end);
-        if (!document.execCommand('insertText', false, replacement)) {
+        const edited = replacement ? document.execCommand('insertText', false, replacement) : document.execCommand('delete');
+        if (!edited) {
             editor.setRangeText(replacement, start, end);
             editor.dispatchEvent(new Event('input', { bubbles: true }));
         }
-        editor.setSelectionRange(cursor, cursor);
+        editor.setSelectionRange(selectionStart, selectionEnd, direction);
+    }
+
+    const indent = '    ';
+
+    function startOfLine(source, position) {
+        return position === 0 ? 0 : source.lastIndexOf('\n', position - 1) + 1;
+    }
+
+    function indentLines(editor, outdent) {
+        const { value, selectionStart: start, selectionEnd: end, selectionDirection } = editor;
+        const first = startOfLine(value, start);
+        const last = start !== end && value[end - 1] === '\n' ? end - 1 : end;
+        const nextBreak = value.indexOf('\n', last);
+        const limit = nextBreak === -1 ? value.length : nextBreak;
+        const original = value.slice(first, limit);
+        const lines = original.split('\n');
+        let lineStart = first;
+        let movedStart = start;
+        let movedEnd = end;
+        const replacement = lines.map(line => {
+            const added = outdent ? '' : indent;
+            const removed = outdent ? line.match(/^(?: {1,4}|\t)/)?.[0].length ?? 0 : 0;
+            if (lineStart <= start) movedStart += added.length - Math.min(removed, start - lineStart);
+            if (lineStart <= end) movedEnd += added.length - Math.min(removed, end - lineStart);
+            lineStart += line.length + 1;
+            return added + line.slice(removed);
+        }).join('\n');
+        if (replacement === original) return;
+        editRange(editor, first, limit, replacement, movedStart, movedEnd, selectionDirection);
+    }
+
+    function insertNewline(editor, start, end) {
+        const { value } = editor;
+        const lineStart = startOfLine(value, start);
+        const before = value.slice(lineStart, start);
+        const leading = before.match(/^[ \t]*/)[0];
+        // A brace inside a line comment or string does not start a block.
+        const code = before.replace(/\/\/.*|\/\*.*?(?:\*\/|$)|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)/g, '');
+        const opensBlock = code.trimEnd().endsWith('{');
+        const newline = '\n' + leading + (opensBlock ? indent : '');
+        const closing = opensBlock && start === end ? value.slice(end).match(/^[ \t]*(?=\})/) : null;
+        const replacement = closing ? newline + '\n' + leading : newline;
+        editRange(editor, start, end + (closing?.[0].length ?? 0), replacement, start + newline.length);
     }
 
     function handleEditorKey(event, view) {
-        if (event.isComposing || event.keyCode === 229) return;
+        if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
             event.preventDefault();
             run(view);
@@ -340,51 +506,94 @@
         const editor = view.editor;
         const start = editor.selectionStart;
         const end = editor.selectionEnd;
-        if (event.ctrlKey && (event.key === '[' || event.key === ']')) {
+        if (event.ctrlKey && !event.metaKey && !event.altKey && (event.key === '[' || event.key === ']')) {
             event.preventDefault();
-            if (event.key === ']') {
-                editRange(editor, start, end, '    ', start + 4);
-            } else {
-                const lineStart = start === 0 ? 0 : editor.value.lastIndexOf('\n', start - 1) + 1;
-                const indent = editor.value.slice(lineStart).match(/^ {1,4}/)?.[0].length;
-                if (indent) editRange(editor, lineStart, lineStart + indent, '', Math.max(lineStart, start - indent));
-            }
+            indentLines(editor, event.key === '[');
             return;
         }
-        if (start !== end || event.altKey || event.metaKey || event.ctrlKey) return;
+        if (event.altKey || event.metaKey || event.ctrlKey) return;
+        if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            insertNewline(editor, start, end);
+            return;
+        }
         const pairs = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'" };
-        if (Object.values(pairs).includes(event.key) && editor.value[start] === event.key) {
+        if (start === end && (event.key === '"' || event.key === "'")) {
+            const slashes = editor.value.slice(0, start).match(/\\+$/)?.[0].length ?? 0;
+            if (slashes % 2) return;
+        }
+        if (start === end && Object.values(pairs).includes(event.key) && editor.value[start] === event.key) {
             event.preventDefault();
             editor.setSelectionRange(start + 1, start + 1);
-        } else if (Object.hasOwn(pairs, event.key)) {
+        } else if (Object.hasOwn(pairs, event.key) && (start !== end || !editor.value[end] || /[\s)\]}>,;:]/.test(editor.value[end]))) {
             event.preventDefault();
-            editRange(editor, start, end, event.key + pairs[event.key], start + 1);
+            const selected = editor.value.slice(start, end);
+            editRange(editor, start, end, event.key + selected + pairs[event.key], start + 1, end + 1, editor.selectionDirection);
         }
     }
 
-    for (const view of [main, focus]) {
-        view.run.addEventListener('click', () => run(view));
-        view.editor.addEventListener('input', () => {
-            cancelRun();
-            setStatus(view);
-            saveDraft(view);
-        });
-        view.editor.addEventListener('keydown', event => handleEditorKey(event, view));
+    function onEditorInput() {
+        cancelRun();
+        markEdited(view);
+        if (!composing) saveDraft(view);
     }
+    view.run.addEventListener('click', () => run(view));
+    view.editor.addEventListener('input', onEditorInput);
+    view.editor.addEventListener('compositionstart', () => { composing = true; });
+    view.editor.addEventListener('compositionend', () => {
+        composing = false;
+        if (view.editor.value !== (loadedDraft ?? currentLesson().starterCode)) onEditorInput();
+        else syncStoredProgress();
+    });
+    view.editor.addEventListener('keydown', event => handleEditorKey(event, view));
 
-    $('btnReset').onclick = () => resetEditor(main);
-    $('focusReset').onclick = () => resetEditor(focus);
-    $('btnClearOutput').onclick = () => showOutput(main, '');
-    $('focusClearOutput').onclick = () => showOutput(focus, '');
-    $('btnHint').onclick = () => showToast(currentLesson().hint, 'warn');
+    $('btnReset').onclick = () => replaceEditorCode(view, currentLesson().starterCode);
+    view.clear.onclick = () => {
+        retryCase = null;
+        showOutput(view, '', false, activeRun ? 'running' : 'idle');
+        if (!activeRun) setStatus(view);
+        (view.inputArea.hidden ? view.run : view.input).focus({ preventScroll: true });
+    };
+    hintButton.onclick = () => setHint(hintPanel.hidden);
+    $('btnLocateError').onclick = () => {
+        if (!diagnostic) return;
+        view.editor.focus({ preventScroll: true });
+        view.editor.setSelectionRange(diagnostic.start, diagnostic.end);
+        refreshEditor(diagnostic.start);
+    };
+    $('btnReplayCase').onclick = () => {
+        if (retryCase && !activeRun) run(view, retryCase);
+    };
+    $('btnDownloadDraft').onclick = () => {
+        const id = currentLesson().id;
+        const { status, saved } = Storage.draftState(id, resetAt);
+        const source = view.editor.value;
+        if (status === 'conflict') {
+            download(ProjectKit.zip({
+                [id + '-current.cs']: source,
+                [id + '-saved.cs']: saved
+            }), id + '-drafts.zip');
+        } else {
+            download(new Blob([source], { type: 'text/plain;charset=utf-8' }), id + '.cs');
+        }
+    };
+    $('btnDownloadProject').onclick = () => {
+        if (projectBridge.hidden) return;
+        download(ProjectKit.studentProject(view.editor.value), 'StudentScores.zip');
+    };
+    $('btnContinueProject').onclick = () => {
+        if (projectBridge.hidden) return;
+        closeFocus();
+        $('projectSummary').focus({ preventScroll: true });
+        projectBridge.open = true;
+        projectBridge.scrollIntoView({ block: 'nearest' });
+    };
+    projectBridge.addEventListener('toggle', renderOutputActions);
     answerButton.onclick = () => answerPanel.hidden ? openAnswer() : closeAnswer();
     $('btnCloseAnswer').onclick = () => closeAnswer(true);
     $('btnCopyAnswer').onclick = () => {
-        cancelRun();
-        main.editor.value = currentLesson().answer;
-        saveDraft(main);
         closeAnswer();
-        main.editor.focus();
+        replaceEditorCode(view, currentLesson().answer);
         showToast('已复制参考答案到编辑器，本关不计星');
     };
 
@@ -407,26 +616,29 @@
     $('btnResetProgress').onclick = () => {
         if (!confirm('确定清空所有进度和草稿？此操作不可撤销。')) return;
         cancelRun();
-        resetAt = Storage.reset();
+        const result = Storage.reset();
+        resetAt = result.epoch;
         loadLesson(0);
         setCatalog(false);
-        showToast('进度已重置');
+        showToast(result.persisted ? '进度已重置' : '本页进度已重置，浏览器存储暂时不可用。', result.persisted ? 'ok' : 'warn');
     };
     document.addEventListener('keydown', event => {
         if (event.isComposing || event.defaultPrevented) return;
         if (event.key === 'F11') {
             event.preventDefault();
-            if (dialog.open) closeFocus();
+            if (focusModeOpen()) closeFocus();
             else openFocus();
-        } else if (event.key === 'Escape' && !dialog.open) {
+        } else if (event.key === 'Escape' && !focusModeOpen()) {
             if (!answerPanel.hidden) closeAnswer(true);
+            else if (!hintPanel.hidden) setHint(false, true);
             else if (sidebar.classList.contains('open')) setCatalog(false, true);
-        } else if (!dialog.open && event.altKey && !event.target.matches('input, textarea')) {
+        } else if (!focusModeOpen() && event.altKey && !event.target.matches('input, textarea')) {
             if (event.key === 'ArrowLeft') loadLesson(currentIndex - 1);
             if (event.key === 'ArrowRight') loadLesson(currentIndex + 1);
         }
     });
     function syncStoredProgress() {
+        if (composing) return;
         const latest = Storage.load();
         if (latest.resetAt !== resetAt || !isUnlocked(currentIndex, new Set(latest.completedLessons))) {
             resetAt = latest.resetAt;
@@ -435,21 +647,25 @@
             return;
         }
         const lesson = currentLesson();
-        const source = latest.codeHistory[lesson.id] ?? lesson.starterCode;
-        if (source !== loadedSource) {
+        const draft = latest.codeHistory[lesson.id] ?? null;
+        if (draft !== loadedDraft) {
             cancelRun();
-            loadedSource = source;
-            main.editor.value = source;
-            focus.editor.value = source;
-            const view = dialog.open ? focus : main;
-            showOutput(view, '');
+            loadedDraft = draft;
+            const source = draft ?? lesson.starterCode;
+            if (view.editor.value !== source) view.editor.value = source;
+            markEdited(view);
             setStatus(view, '草稿已从其他页面更新');
         }
-        renderProgress();
+        updateDraftState();
+        renderProgress(latest);
     }
 
     window.addEventListener('storage', event => {
-        if (event.key === Storage.key || event.key === null) syncStoredProgress();
+        if (Storage.owns(event.key)) syncStoredProgress();
+    });
+    window.addEventListener('focus', () => {
+        Storage.retry();
+        syncStoredProgress();
     });
 
     applyTheme(document.documentElement.dataset.theme);
