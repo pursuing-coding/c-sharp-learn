@@ -1,0 +1,15 @@
+{
+  "name": "c-sharp-learn",
+  "version": "1.0.0",
+  "private": true,
+  "description": "面向零基础小白的 C# 闯关式学习平台 —— 浏览器内直接运行 C#",
+  "scripts": {
+    "sync-version": "node scripts/sync-version.cjs",
+    "check": "node scripts/sync-version.cjs --check && node --check js/storage.js && node --check js/chapters-data.js && node --check js/runner.js && node --check js/grader.js && node --check js/project-kit.js && node --check js/csharp-highlight.js && node --check js/app.js && node --check js/editor-caret.js",
+    "test": "node --test tests/runner.test.cjs",
+    "verify": "npm run check && npm test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

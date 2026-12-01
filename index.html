@@ -4,16 +4,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="C# 闯关式学习平台，从零基础到独立开发">
+    <meta name="theme-color" id="themeColor" content="#f4f5fb">
     <title>C# 闯关</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%235b4cdb'/><text x='5' y='23' font-size='20' font-weight='800' fill='white'>C#</text></svg>">
     <script>
         try {
-            if (localStorage.getItem('csharp_theme') === 'dark') {
+            if ((localStorage.getItem('pursuing-coding.theme') || localStorage.getItem('csharp_theme')) === 'dark') {
                 document.documentElement.dataset.theme = 'dark';
+                document.getElementById('themeColor').content = '#0c0e16';
             }
         } catch {}
     </script>
-    <link rel="stylesheet" href="styles/main.css">
+    <link rel="stylesheet" href="styles/main.css?v=00f253de04ca">
 </head>
 <body>
     <a href="#codeInput" class="skip-link">跳到编辑器</a>
@@ -155,12 +157,13 @@
         </div>
     </main>
 
-    <script src="js/storage.js"></script>
-    <script src="js/chapters-data.js"></script>
-    <script src="js/runner.js"></script>
-    <script src="js/grader.js"></script>
-    <script src="js/project-kit.js"></script>
-    <script src="js/app.js"></script>
-    <script src="js/editor-caret.js"></script>
+    <script src="js/storage.js?v=00f253de04ca"></script>
+    <script src="js/chapters-data.js?v=00f253de04ca"></script>
+    <script src="js/runner.js?v=00f253de04ca"></script>
+    <script src="js/grader.js?v=00f253de04ca"></script>
+    <script src="js/project-kit.js?v=00f253de04ca"></script>
+    <script src="js/csharp-highlight.js?v=00f253de04ca"></script>
+    <script src="js/app.js?v=00f253de04ca"></script>
+    <script src="js/editor-caret.js?v=00f253de04ca"></script>
 </body>
 </html>

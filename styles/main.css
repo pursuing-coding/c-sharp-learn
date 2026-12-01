@@ -94,10 +94,12 @@ a{color:var(--accent);text-decoration:none}
 button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* Scrollbar */
-::-webkit-scrollbar{width:5px;height:5px}
-::-webkit-scrollbar-track{background:transparent}
-::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
-::-webkit-scrollbar-thumb:hover{background:var(--text3)}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(99,130,232,.22);border-radius:999px}
+::-webkit-scrollbar-thumb:hover{background:rgba(99,130,232,.42)}
+[data-theme="dark"] ::-webkit-scrollbar-thumb{background:rgba(124,148,255,.22)}
+[data-theme="dark"] ::-webkit-scrollbar-thumb:hover{background:rgba(124,148,255,.42)}
 
 /* ===== Topbar ===== */
 .topbar{
@@ -212,7 +214,8 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outli
     color:var(--text2);width:fit-content;cursor:pointer;font-size:13px;font-weight:600;
 }
 .local-run[open] summary,.project-bridge[open] summary{margin-bottom:8px}
-.local-run a,.project-bridge a{text-decoration:underline;text-underline-offset:2px}
+.local-run a,.project-bridge a{text-decoration:none}
+.local-run a:hover,.project-bridge a:hover{color:var(--accent2)}
 .local-run pre{padding:8px 10px;margin-bottom:0}
 .project-bridge{
     padding:12px 14px;border:1px solid var(--border);border-radius:8px;background:var(--bg2);
@@ -237,15 +240,38 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outli
 }
 .gutter-line{position:absolute;right:7px;line-height:1.2}
 .gutter-line.is-error{color:var(--red);font-weight:700}
-.code-input,.code-caret-mirror{
+.code-input,.code-caret-mirror,.code-highlight{
     padding:16px 12px 16px 9px;tab-size:4;
     font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
     font-size:14px;line-height:normal;font-variant-ligatures:none;
 }
+.code-highlight{
+    position:absolute;inset:0 0 0 34px;margin:0;overflow:hidden;
+    border:1px solid transparent;background:var(--editor);color:var(--edtxt);
+    white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none;z-index:0;
+}
+.cs-kw{color:#4f3dd4;font-weight:550}
+.cs-type{color:#7c3aed;font-weight:520}
+.cs-str{color:#c2410c}
+.cs-num{color:#0369a1}
+.cs-com{color:#86909c;font-style:italic}
+[data-theme="dark"] .cs-kw{color:#93c5fd}
+[data-theme="dark"] .cs-type{color:#c4b5fd}
+[data-theme="dark"] .cs-str{color:#fdba74}
+[data-theme="dark"] .cs-num{color:#67e8f9}
+[data-theme="dark"] .cs-com{color:#6b7280}
 .code-input{
+    position:relative;z-index:1;
     flex:1;min-width:0;width:100%;height:100%;background:var(--editor);color:var(--edtxt);
     border:1px solid transparent;border-radius:0;resize:none;outline:none;
     caret-color:var(--accent);transition:background .3s,color .3s;
+}
+.code-input.has-highlight{background:transparent;color:transparent;-webkit-text-fill-color:transparent}
+.code-input.has-highlight::selection{background:rgba(99,80,232,.22)}
+[data-theme="dark"] .code-input.has-highlight::selection{background:rgba(124,108,255,.28)}
+@media (forced-colors:active){
+    .code-highlight{display:none}
+    .code-input.has-highlight{color:CanvasText;-webkit-text-fill-color:currentColor}
 }
 .code-input.has-compact-caret:focus{caret-color:transparent}
 .code-caret-mirror{
@@ -320,9 +346,9 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outli
 }
 .study-link{
     background:none;border:0;color:var(--accent);font-size:12px;cursor:pointer;
-    text-underline-offset:3px;padding:2px 0;
+    padding:2px 0;font-weight:540;
 }
-.study-link:hover{text-decoration:underline}
+.study-link:hover{color:var(--accent2)}
 .output-content{
     flex:1;min-height:0;background:var(--bg0);padding:8px 12px;margin:0;
     font-family:'Cascadia Code','Fira Code','Consolas',monospace;
@@ -439,7 +465,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outli
     .tutorial{padding:14px 16px}
     .panel-right{width:100%;flex:1 0 auto}
     .editor-area{min-height:190px}
-    .code-input,.code-caret-mirror{font-size:16px}
+    .code-input,.code-caret-mirror,.code-highlight{font-size:16px}
     .output-area{height:128px}
     .editor-workspace{--dialog-gutter:8px}
 }

@@ -871,14 +871,21 @@ const CodeRunner = (() => {
     function frameRunner(source) {
         window.addEventListener('message', event => {
             if (event.source !== parent || event.data?.type !== 'run') return;
-            const send = result => parent.postMessage({ type: 'result', result }, '*');
+            let worker;
+            let url = '';
+            const cleanup = () => {
+                if (worker) worker.terminate();
+                if (url) URL.revokeObjectURL(url);
+            };
+            const send = result => { cleanup(); parent.postMessage({ type: 'result', result }, '*'); };
             try {
-                const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
-                const worker = new Worker(url);
+                url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+                worker = new Worker(url);
                 worker.addEventListener('message', ({ data }) => send(data), { once: true });
                 worker.addEventListener('error', () => send({ status: 'error', output: '运行器启动失败' }), { once: true });
                 worker.postMessage(event.data.request);
             } catch {
+                cleanup();
                 send({ status: 'error', output: '此浏览器无法启动隔离运行器' });
             }
         });

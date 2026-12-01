@@ -332,3 +332,21 @@ test('legacy progress and blank drafts load while reset fences off old tab write
     assert.equal(b.getCode('c1l2'), null);
     assert.equal(b.isCompleted('c1l1'), false);
 });
+
+test('C# highlighter escapes HTML and tokenizes keywords, types, strings and comments', () => {
+    const scope = vm.createContext({ globalThis: {} });
+    vm.runInContext(readFileSync(path.join(__dirname, '../js/csharp-highlight.js'), 'utf8'), scope);
+    const { highlightCSharp } = scope.globalThis.CSharpHighlight;
+    const html = highlightCSharp('if (x < 10) Console.WriteLine("Hi <world>"); // end');
+    assert.match(html, /<span class="cs-kw">if<\/span>/);
+    assert.match(html, /<span class="cs-type">Console<\/span>/);
+    assert.match(html, /<span class="cs-num">10<\/span>/);
+    assert.match(html, /<span class="cs-str">"Hi &lt;world&gt;"<\/span>/);
+    assert.match(html, /<span class="cs-com">\/\/ end<\/span>/);
+    assert.doesNotMatch(html, /<world>/);
+});
+
+test('index.html uses consistent cache-busting asset versions', () => {
+    const { execFileSync } = require('node:child_process');
+    execFileSync(process.execPath, [path.join(__dirname, '../scripts/sync-version.cjs'), '--check']);
+});

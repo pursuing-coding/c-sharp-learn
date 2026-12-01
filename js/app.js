@@ -52,12 +52,17 @@
         const value = theme === 'dark' ? 'dark' : 'light';
         document.documentElement.dataset.theme = value;
         $('btnTheme').setAttribute('aria-pressed', String(value === 'light'));
+        const meta = $('themeColor');
+        if (meta) meta.content = value === 'dark' ? '#0c0e16' : '#f4f5fb';
     }
 
     function toggleTheme() {
         const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
         applyTheme(next);
-        try { localStorage.setItem('csharp_theme', next); } catch {}
+        try {
+            localStorage.setItem('csharp_theme', next);
+            localStorage.setItem('pursuing-coding.theme', next);
+        } catch {}
     }
 
     function saveDraft(view) {
@@ -267,6 +272,7 @@
         view.editor.value = loadedDraft ?? lesson.starterCode;
         view.editor.scrollTop = 0;
         view.editor.scrollLeft = 0;
+        refreshEditor();
         retryCase = null;
         showOutput(view, '');
         updateDraftState();
@@ -459,6 +465,35 @@
         return position === 0 ? 0 : source.lastIndexOf('\n', position - 1) + 1;
     }
 
+    function toggleComments(editor) {
+        const { value, selectionStart: start, selectionEnd: end, selectionDirection } = editor;
+        const first = startOfLine(value, start);
+        const last = start !== end && value[end - 1] === '\n' ? end - 1 : end;
+        const nextBreak = value.indexOf('\n', last);
+        const limit = nextBreak === -1 ? value.length : nextBreak;
+        const lines = value.slice(first, limit).split('\n');
+        const nonEmpty = lines.filter(l => l.trim().length > 0);
+        const uncomment = nonEmpty.length > 0 && nonEmpty.every(l => /^\s*\/\//.test(l));
+        let firstDelta = 0, totalDelta = 0;
+        let minIndent = Infinity;
+        if (!uncomment && nonEmpty.length) {
+            minIndent = Math.min(...nonEmpty.map(l => l.match(/^\s*/)[0].length));
+        }
+        const replacement = lines.map((line, i) => {
+            let next = line;
+            if (uncomment) next = line.replace(/^(\s*)\/\/\s?/, '$1');
+            else if (line.trim().length > 0) next = line.slice(0, minIndent) + '// ' + line.slice(minIndent);
+            else if (lines.length === 1) next = line + '// ';
+            const d = next.length - line.length;
+            if (i === 0) firstDelta = d;
+            totalDelta += d;
+            return next;
+        }).join('\n');
+        const nextStart = start === end ? Math.max(first, start + firstDelta) : Math.max(first, start + (start > first ? firstDelta : 0));
+        const nextEnd = start === end ? nextStart : Math.max(nextStart, end + totalDelta);
+        editRange(editor, first, limit, replacement, nextStart, nextEnd, selectionDirection);
+    }
+
     function indentLines(editor, outdent) {
         const { value, selectionStart: start, selectionEnd: end, selectionDirection } = editor;
         const first = startOfLine(value, start);
@@ -506,6 +541,11 @@
         const editor = view.editor;
         const start = editor.selectionStart;
         const end = editor.selectionEnd;
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === '/' || event.code === 'Slash')) {
+            event.preventDefault();
+            toggleComments(view.editor);
+            return;
+        }
         if (event.ctrlKey && !event.metaKey && !event.altKey && (event.key === '[' || event.key === ']')) {
             event.preventDefault();
             indentLines(editor, event.key === '[');
@@ -661,6 +701,11 @@
     }
 
     window.addEventListener('storage', event => {
+        if (event.key === 'pursuing-coding.theme') {
+            applyTheme(event.newValue === 'dark' ? 'dark' : 'light');
+            try { localStorage.setItem('csharp_theme', event.newValue === 'dark' ? 'dark' : 'light'); } catch {}
+            return;
+        }
         if (Storage.owns(event.key)) syncStoredProgress();
     });
     window.addEventListener('focus', () => {
