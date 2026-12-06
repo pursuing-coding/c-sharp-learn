@@ -1,7 +1,11 @@
 const Grader = (() => {
     const arrayDeclaration = /\b(?:int\s*\[\s*\]|new(?:\s+int)?\s*\[)/;
     const patterns = {
-        c2l1: [code => (code.match(/\b(?:string|int|var)\s+\w+\s*=/g) ?? []).length >= 3, '请声明三个变量，并用它们生成输出。'],
+        c2l1: [code => {
+            const decls = code.match(/\b(?:string|int|double|bool|char|var)\s+[A-Za-z_]\w*(?:\s*=\s*[^;]+)?;/g) ?? [];
+            const assigns = code.match(/\b[A-Za-z_]\w*\s*=/g) ?? [];
+            return decls.length >= 3 || assigns.length >= 3;
+        }, '请声明三个变量，并用它们生成输出。'],
         c2l3: [/\b(?:int\s*\.\s*(?:Parse|TryParse)|Convert\s*\.\s*ToInt32)\s*\(/, '请把字符串转换为整数后再相加。'],
         c2l4: [/\bconst\s+(?:int|double)\s+HoursPerDay\b/, '请用 const 定义 HoursPerDay。'],
         c3l1: [code => code.includes('/') && code.includes('%'), '请用除法和取余分别求商和余数。'],
@@ -25,12 +29,20 @@ const Grader = (() => {
         '请让计算方法调用自身完成递归。'],
         c9l1: [/\bclass\s+Student\b/, '请定义 Student 类并用对象输出。'],
         c9l2: [/\bpublic\s+Book\s*\(/, '请用 Book 的构造函数接收书名和价格。'],
+        c9l3: [/\bclass\s+BankAccount\b/, '请定义 BankAccount 类封装账户余额与存取款。'],
         c10l1: [/\bclass\s+Circle\s*:\s*Shape\b/, '请让 Circle 继承 Shape。'],
         c10l2: [code => /\bvirtual\s+void\s+Speak\s*\(/.test(code) && /\boverride\s+void\s+Speak\s*\(/.test(code),
             '请把 Animal 的 Speak 声明为 virtual，并在子类里重写。'],
+        c10l3: [code => /\babstract\s+class\s+Employee\b/.test(code) && /:\s*base\s*\(/.test(code),
+            '请定义抽象类 Employee，并在子类构造函数中使用 : base(...)。'],
         c11l1: [code => /\binterface\s+IPlayable\s*\{\s*(?:public\s+)?void\s+Play\s*\(\s*\)\s*;/.test(code)
             && /\bclass\s+Guitar\s*:\s*IPlayable\b/.test(code), '请在 IPlayable 中声明 void Play()，并让 Guitar 实现该接口。'],
+        c11l2: [code => /\binterface\s+IPlayable\b/.test(code) && /\bclass\s+Piano\s*:\s*IPlayable\b/.test(code),
+            '请定义 IPlayable 接口，并让 Guitar 与 Piano 都实现它。'],
+        c11l3: [/\benum\s+OrderStatus\b/, '请定义枚举 OrderStatus，并在 Describe 中处理各状态。'],
         c12l1: [/\bList\s*<\s*int\s*>/, '请用 List<int> 存储数字。'],
+        c12l2: [/\bDictionary\s*<\s*string\s*,\s*int\s*>/, '请使用 Dictionary<string, int> 统计词频。'],
+        c12l3: [code => /\btry\s*\{[\s\S]*\bcatch\b/.test(code), '请用 try-catch 处理非法输入与除零异常。'],
     };
 
     function studentCase(...students) {
@@ -160,6 +172,19 @@ const Grader = (() => {
             entry: 'Book first = new Book("算法练习", 36); first.Info();\nBook second = new Book("小工具", 72); second.Info();',
             expected: '《算法练习》售价 36 元\n《小工具》售价 72 元',
         }],
+        c9l3: [{
+            label: '存款边界、超额取款与正好取空',
+            input: '初始 50，存 0、取 0、取 51、取 50',
+            entry: [
+                'BankAccount b = new BankAccount("小李", 50);',
+                'b.Deposit(0);',
+                'Console.WriteLine(b.Withdraw(0));',
+                'Console.WriteLine(b.Withdraw(51));',
+                'Console.WriteLine(b.Withdraw(50));',
+                'Console.WriteLine($"{b.Owner}余额：{b.Balance}");',
+            ].join('\n'),
+            expected: 'False\nFalse\nTrue\n小李余额：0',
+        }],
         c10l1: [{
             label: '换一个名称和半径',
             input: '名称 测试圆，半径 4',
@@ -172,11 +197,77 @@ const Grader = (() => {
             entry: 'Animal animal = new Animal(); animal.Speak(); animal = new Dog(); animal.Speak(); animal = new Cat(); animal.Speak();',
             expected: '动物发声\n汪汪\n喵',
         }],
+        c10l3: [{
+            label: '换一组员工薪资并验证多态调用',
+            input: '全职陈一 12000、兼职吴二 15h×120',
+            entry: [
+                'Employee a = new FullTimeEmployee("陈一", 12000);',
+                'Employee b = new PartTimeEmployee("吴二", 15, 120);',
+                'Console.WriteLine($"{a.Name}：{a.CalcPay()}");',
+                'Console.WriteLine($"{b.Name}：{b.CalcPay()}");',
+            ].join('\n'),
+            expected: '陈一：12000\n吴二：1800',
+        }],
         c11l1: [{
             label: '通过接口类型调用对象的实现',
             input: 'IPlayable instrument = new Guitar()',
             entry: 'IPlayable instrument = new Guitar(); instrument.Play();',
             expected: '弹吉他',
+        }],
+        c11l2: [
+            {
+                label: '变换乐队组合与演奏顺序',
+                input: 'Piano、Guitar、Piano',
+                entry: 'IPlayable[] band = { new Piano(), new Guitar(), new Piano() }; PerformAll(band);',
+                expected: '弹钢琴\n弹吉他\n弹钢琴',
+            },
+            {
+                label: '空乐队时不输出内容',
+                input: '空数组 {}',
+                entry: 'IPlayable[] band = { }; PerformAll(band);',
+                expected: '',
+            },
+        ],
+        c11l3: [{
+            label: '覆盖全部三种枚举状态',
+            input: 'Pending、Paid、Shipped',
+            entry: [
+                'Console.WriteLine(Describe(OrderStatus.Paid));',
+                'Console.WriteLine(Describe(OrderStatus.Pending));',
+                'Console.WriteLine(Describe(OrderStatus.Shipped));',
+            ].join('\n'),
+            expected: '已付款\n待付款\n已发货',
+        }],
+        c12l2: [
+            {
+                label: '统计另一组词频并检查种类数',
+                input: '{"go", "c#", "go", "rust"}',
+                entry: [
+                    'string[] words = { "go", "c#", "go", "rust" };',
+                    'Dictionary<string, int> d = CountWords(words);',
+                    'Console.WriteLine($"go: {d["go"]}");',
+                    'Console.WriteLine($"rust: {d["rust"]}");',
+                    'Console.WriteLine($"种类：{d.Count}");',
+                ].join('\n'),
+                expected: 'go: 2\nrust: 1\n种类：3',
+            },
+            {
+                label: '空数组返回空字典',
+                input: '{}',
+                entry: 'string[] words = { }; Dictionary<string, int> d = CountWords(words); Console.WriteLine(d.Count);',
+                expected: '0',
+            },
+        ],
+        c12l3: [{
+            label: '负数除法、被除数为零与第二个参数格式错误',
+            input: '("-9", "3")、("0", "7")、("8", "bad")、("7", "0")',
+            entry: [
+                'Console.WriteLine(SafeDivide("-9", "3"));',
+                'Console.WriteLine(SafeDivide("0", "7"));',
+                'Console.WriteLine(SafeDivide("8", "bad"));',
+                'Console.WriteLine(SafeDivide("7", "0"));',
+            ].join('\n'),
+            expected: '-3\n0\n格式错误\n除数不能为 0',
         }],
         c13l1: [{
             label: '不同数值、运算符和除零',

@@ -19,7 +19,7 @@ const grader = evaluate('Grader');
 const lessons = evaluate('getAllLessonsFlat().map(({ lesson }) => lesson)');
 
 test('all reference solutions pass the example and supplemental judge cases', async () => {
-    assert.equal(lessons.length, 34);
+    assert.equal(lessons.length, 40);
     for (const lesson of lessons) {
         const inputs = lesson.echoPrefix ? ['测试'] : [];
         const result = await runner.run(lesson.answer, inputs);
@@ -346,7 +346,129 @@ test('C# highlighter escapes HTML and tokenizes keywords, types, strings and com
     assert.doesNotMatch(html, /<world>/);
 });
 
+test('enums, auto-properties, abstract base constructors, dictionaries and multi-catch work faithfully', async () => {
+    const dictResult = await runner.run(`
+        using System;
+        using System.Collections.Generic;
+        class Program {
+            static void Main() {
+                Dictionary<string, int> d = new Dictionary<string, int>();
+                d.Add("alpha", 2);
+                d["beta"] = 5;
+                Console.WriteLine(d.ContainsKey("alpha"));
+                Console.WriteLine(d.Count);
+                foreach (var kv in d) Console.WriteLine($"{kv.Key}={kv.Value}");
+            }
+        }
+    `);
+    assert.equal(dictResult.status, 'success', dictResult.output);
+    assert.equal(dictResult.output, 'True\n2\nalpha=2\nbeta=5\n');
+
+    const missingKey = await runner.run(`
+        using System.Collections.Generic;
+        class Program { static void Main() { var d = new Dictionary<string, int>(); Console.WriteLine(d["none"]); } }
+    `);
+    assert.equal(missingKey.status, 'error');
+    assert.match(missingKey.output, /找不到键/);
+
+    const foreachVar = await runner.run(`
+        using System.Collections.Generic;
+        class Program { static void Main() {
+            var nums = new List<int> { 2, 4, 6 };
+            nums.Remove(4);
+            foreach (var n in nums) Console.WriteLine(n);
+        } }
+    `);
+    assert.equal(foreachVar.status, 'success', foreachVar.output);
+    assert.equal(foreachVar.output, '2\n6\n');
+
+    const catchMsg = await runner.run(`
+        try { int.Parse("abc"); }
+        catch (Exception ex) { Console.WriteLine(ex.Message); }
+    `);
+    assert.equal(catchMsg.status, 'success', catchMsg.output);
+    assert.match(catchMsg.output, /有效的整数/);
+});
+
+test('casts, TryParse, Convert, expressions, namespaces, Dictionary initializers and string/array helpers work', async () => {
+    const castsAndNums = await runner.run(`
+        using System;
+        namespace Demo;
+        class Program {
+            static void Main() {
+                double pi = 3.14159;
+                int a = 5, b = 2;
+                float f = 1.5f; long l = 100L; decimal d = 9.5m;
+                string? opt = null;
+                Console.WriteLine((int)pi);
+                Console.WriteLine((double)a / b);
+                Console.WriteLine(Convert.ToInt32("123") + 77);
+                int n;
+                bool ok1 = int.TryParse("42", out n);
+                bool ok2 = int.TryParse("bad", out int bad);
+                Console.WriteLine($"{ok1}:{n}:{ok2}:{bad}");
+                Console.WriteLine($"{f},{l},{d},{opt ?? "默认"}");
+                bool flag = true;
+                Console.WriteLine(flag.ToString());
+                Console.WriteLine(pi.ToString("F2"));
+            }
+        }
+    `);
+    assert.equal(castsAndNums.status, 'success', castsAndNums.output);
+    assert.equal(castsAndNums.output, '3\n2.5\n200\nTrue:42:False:0\n1.5,100,9.5,默认\nTrue\n3.14\n');
+
+    const collectionsAndOop = await runner.run(`
+        using System;
+        using System.Collections.Generic;
+        namespace App {
+            class Box {
+                private int _v = 7;
+                public int V => _v;
+            }
+            class Program {
+                static void Main() {
+                    var box = new Box();
+                    Console.WriteLine(box.V);
+                    Console.WriteLine(DoubleVal(6));
+                    var d = new Dictionary<string, int> { {"a", 1}, {"b", 2} };
+                    var d2 = new Dictionary<string, int> { ["x"] = 9 };
+                    Console.WriteLine($"{d["a"] + d["b"]}:{d.Keys.Count}:{d2["x"]}");
+                    var xs = Make();
+                    xs.Add(2);
+                    xs.Sort();
+                    Console.WriteLine(string.Join(",", xs) + ":" + xs.Count);
+                    int n = 2;
+                    int[] arr = new int[n + 2];
+                    int[] s = { 3, 1, 2 };
+                    Array.Sort(s);
+                    Console.WriteLine(arr.Length + ":" + string.Join(",", s));
+                    int p, q; p = 4; q = 5;
+                    string str = "Hello C#";
+                    string raw = @"C:\\a""b";
+                    string rinterp = $@"p={raw}";
+                    Console.WriteLine($"{p + q}:{str.StartsWith("He")}:{str.EndsWith("#")}:{str.IndexOf("C#")}:{string.IsNullOrWhiteSpace("  ")}:{rinterp}");
+                }
+                static int DoubleVal(int x) => x * 2;
+                static List<int> Make() => new List<int> { 5, 1 };
+            }
+        }
+    `);
+    assert.equal(collectionsAndOop.status, 'success', collectionsAndOop.output);
+    assert.equal(collectionsAndOop.output, '7\n12\n3:2:9\n1,2,5:3\n4:1,2,3\n9:True:True:6:True:p=C:\\a"b\n');
+});
+
 test('index.html uses consistent cache-busting asset versions', () => {
     const { execFileSync } = require('node:child_process');
     execFileSync(process.execPath, [path.join(__dirname, '../scripts/sync-version.cjs'), '--check']);
+});
+
+test('all 40 lessons include a guide, task section, hint, and code example', () => {
+    assert.equal(lessons.length, 40);
+    for (const lesson of lessons) {
+        assert.ok(lesson.hint && lesson.hint.trim().length > 0, `${lesson.id} should have a non-empty hint`);
+        const parts = lesson.content.split('<h3>任务</h3>');
+        assert.equal(parts.length, 2, `${lesson.id} should have exactly one <h3>任务</h3> delimiter`);
+        assert.ok(parts[0].trim().length > 0 && parts[1].trim().length > 0, `${lesson.id} guide and task must both be non-empty`);
+        assert.ok(/<pre><code>[\s\S]*?<\/code><\/pre>/.test(parts[0]), `${lesson.id} guide should include at least one <pre><code> snippet`);
+    }
 });

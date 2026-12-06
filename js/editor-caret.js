@@ -1,5 +1,5 @@
 (function () {
-    const caretHeight = 14;
+    const caretHeight = 16;
     const finePointer = matchMedia('(pointer: fine)');
     const forcedColors = matchMedia('(forced-colors: active)');
     const metrics = document.createElement('canvas').getContext('2d');
@@ -53,23 +53,46 @@
             return range.getBoundingClientRect();
         }
 
-        function drawLineNumbers(origin) {
+        function lineMetrics(index, origin, style) {
+            const direct = boundsAt(lineStarts[index]);
+            if (direct.height > 0) return direct;
+            const rowHeight = parseFloat(style.lineHeight) || 22;
+            const padTop = parseFloat(style.paddingTop) || 14;
+            for (let next = index + 1; next < lineStarts.length; next++) {
+                const nb = boundsAt(lineStarts[next]);
+                if (nb.height > 0) {
+                    return { top: nb.top - (next - index) * rowHeight, height: nb.height };
+                }
+            }
+            for (let prev = index - 1; prev >= 0; prev--) {
+                const lineEnd = prev + 1 < lineStarts.length ? lineStarts[prev + 1] - 1 : text.data.length;
+                if (lineEnd > lineStarts[prev]) {
+                    const pb = boundsAt(lineEnd - 1);
+                    if (pb.height > 0) {
+                        return { top: pb.top + (index - prev) * rowHeight, height: pb.height };
+                    }
+                }
+            }
+            return { top: origin.top + padTop + index * rowHeight, height: rowHeight };
+        }
+
+        function drawLineNumbers(origin, style) {
             if (!gutter) return;
             const scroll = editor.scrollTop;
             const numbers = [];
-            // Find the first visible logical line, even when long lines wrap on screen.
+            // Find the first visible logical line, even when long lines wrap or contain empty lines.
             let start = 0;
             let end = lineStarts.length;
             while (start < end) {
                 const index = Math.floor((start + end) / 2);
-                if (boundsAt(lineStarts[index]).top - origin.top < scroll) start = index + 1;
+                if (lineMetrics(index, origin, style).top - origin.top < scroll) start = index + 1;
                 else end = index;
             }
             for (let index = Math.max(0, start - 1); index < lineStarts.length; index++) {
-                const bounds = boundsAt(lineStarts[index]);
-                const top = bounds.top - origin.top - scroll + (bounds.height - 13) / 2 + editor.clientTop;
+                const bounds = lineMetrics(index, origin, style);
+                const top = bounds.top - origin.top - scroll + (bounds.height - 14) / 2 + editor.clientTop;
                 if (top >= editor.clientHeight) break;
-                if (top + 13 >= 0) numbers.push([index + 1, top]);
+                if (top + 14 >= 0) numbers.push([index + 1, top]);
             }
             const diagnostic = Number(editor.dataset.diagnosticLine);
             const signature = diagnostic + ':' + numbers.map(([line, top]) => line + ':' + top).join(',');
@@ -102,14 +125,17 @@
                 lineStarts = [0, ...Array.from(value.matchAll(/\n/g), match => match.index + 1)];
             }
             const origin = mirror.getBoundingClientRect();
+            const style = getComputedStyle(editor);
             if (revealOffset !== undefined) {
-                const top = boundsAt(Math.min(revealOffset, value.length)).top - origin.top;
+                const revealLine = Math.max(0, value.slice(0, revealOffset).split('\n').length - 1);
+                const directReveal = boundsAt(Math.min(revealOffset, value.length));
+                const top = (directReveal.height > 0 ? directReveal.top : lineMetrics(revealLine, origin, style).top) - origin.top;
                 if (top < editor.scrollTop || top > editor.scrollTop + clientHeight - 20) {
                     editor.scrollTop = top - clientHeight / 3;
                 }
                 revealOffset = undefined;
             }
-            drawLineNumbers(origin);
+            drawLineNumbers(origin, style);
 
             if (document.activeElement !== editor || !document.hasFocus() || composing
                 || selectionStart !== selectionEnd || !finePointer.matches || forcedColors.matches) {
@@ -121,7 +147,6 @@
                 return;
             }
 
-            const style = getComputedStyle(editor);
             const currentFont = style.fontSize + ' ' + style.fontFamily;
             if (currentFont !== font) {
                 font = currentFont;

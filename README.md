@@ -4,7 +4,7 @@
 
 **一个面向零基础小白的 C# 闯关式学习平台 —— 浏览器内直接运行 C#，无需安装任何环境**
 
-`34 关` · `6 大阶段` · `13 章` · `从 Hello World 到学生成绩工具`
+`40 关` · `6 大阶段` · `13 章` · `从 Hello World 到学生成绩工具`
 
 </div>
 
@@ -20,7 +20,7 @@
 
 | 特性 | 说明 |
 | :-- | :-- |
-| 🎯 **闯关式学习** | 34 关 · 6 阶段 · 13 章，循序渐进，从零基础到能独立编写小型控制台项目 |
+| 🎯 **闯关式学习** | 40 关 · 6 阶段 · 13 章，循序渐进，从零基础到能独立编写小型控制台项目 |
 | 💻 **浏览器内运行 C#** | 内置轻量 C#→JS 模拟执行器，**无需安装 .NET SDK**，打开即用 |
 | 📚 **分阶段课程** | 入门基础 → 控制流 → 数据结构 → 方法与面向对象 → 进阶特性 → 实战项目 |
 | 🌗 **暗色 / 亮色双主题** | 自动记忆偏好，0.3s 平滑过渡 |
@@ -49,10 +49,10 @@ npx serve
 
 浏览器打开 `http://localhost:8080` 。
 
-运行 `node --test` 可验证 34 个参考答案、附加判题用例、输入输出和跨标签页存储。
+运行 `npm run verify`（或 `node --test`）可验证 40 个参考答案、附加判题用例、输入输出、语法高亮与跨标签页存储。
 安装 .NET 10 SDK 后，运行 `node scripts/check-dotnet.cjs` 可以对照编译并执行同一组课程样例。也可以用 `CSHARP_DOTNET` 指定 `dotnet` 的路径。
 
-从第 8 章起，每关可展开「在本机运行这关」。完成第 34 关后可下载学生成绩项目，内含本关原稿、可运行的 .NET 项目、JSON 样例数据和起步测试。先改一条成绩并核对结果，再接入自己的方法，最后练习新增查询和打包。
+从第 8 章起，每关可展开「在本机运行这关」。完成第 40 关后可下载学生成绩项目，内含本关原稿、可运行的 .NET 项目、JSON 样例数据和起步测试。先改一条成绩并核对结果，再接入自己的方法，最后练习新增查询和打包。
 
 ---
 
@@ -78,11 +78,11 @@ https://<你的用户名>.github.io/<仓库名>/
 | 🟢 入门基础 | 第 1–3 章 | 9 | Hello World、变量与数据类型、运算符 |
 | 🔵 控制流 | 第 4–5 章 | 7 | if / switch / 三元、for / while / break |
 | 🟣 数据结构 | 第 6–7 章 | 6 | 数组、字符串方法、Split / Join |
-| 🟠 方法与面向对象 | 第 8–9 章 | 5 | 方法、递归、类、构造函数 |
-| 🟡 进阶特性 | 第 10–12 章 | 4 | 继承、virtual / override、接口、`List<T>` |
+| 🟠 方法与面向对象 | 第 8–9 章 | 6 | 方法、重载、递归、类、构造函数、属性与封装 |
+| 🟡 进阶特性 | 第 10–12 章 | 9 | 继承、`virtual` / `override`、抽象类与 `base`、接口与多态、枚举、`List<T>`、`Dictionary<K, V>`、`try-catch` |
 | 🔴 实战项目 | 第 13 章 | 3 | 计算器、猜数字、学生成绩工具 |
 
-> 共 **34 关**，全部经内置模拟执行器验证通过，每一关的参考答案都能在本平台正确运行。
+> 共 **40 关**，全部经内置模拟执行器验证通过，每一关的参考答案都能在本平台正确运行。
 
 ---
 
@@ -90,14 +90,14 @@ https://<你的用户名>.github.io/<仓库名>/
 
 - **原生 HTML / CSS / JavaScript**，无任何第三方依赖
 - 自研 **C#→JS 轻量模拟执行器**（`js/runner.js`），支持：
-  - 基本类型 / 变量 / 常量 / `var`
-  - `if` / `switch` / `for` / `while` / `foreach` / `break` / `continue`
-  - 数组、`List<T>`、字符串方法
-  - 类、字段、构造函数、方法重载、递归
-  - 继承、`virtual` / `override` 多态、接口
-  - 字符串插值 `$"...{x}..."`
+  - 基本类型 / 变量 / 常量 / `var` / `TryParse` / `Convert` / 显式类型转换
+  - `if` / `switch` / `for` / `while` / `foreach` / `break` / `continue` / `try-catch`
+  - 数组、`List<T>`、`Dictionary<K, V>`、字符串常用方法
+  - 类、属性封装、构造函数、方法重载、递归、表达式体成员
+  - 继承、`virtual` / `override` 多态、抽象类与 `: base(...)`、接口、枚举 `enum`
+  - 字符串插值 `$"...{x}..."` 与逐字字符串 `@"..."`
   - `Console.WriteLine` / `Write` / `ReadLine`
-- `localStorage` 进度存储
+- `localStorage` 进度存储与原生 C# 语法高亮
 
 ### 项目结构
 
@@ -105,16 +105,19 @@ https://<你的用户名>.github.io/<仓库名>/
 c-sharp-learn/
 ├── index.html              # 页面骨架
 ├── styles/
-│   └── main.css            # 全部样式（双主题 / 响应式）
+│   └── main.css            # 全部样式（双主题 / 响应式 / 容器查询）
 ├── js/
-│   ├── chapters-data.js    # 课程内容（34 关数据）
+│   ├── chapters-data.js    # 课程内容（40 关数据）
 │   ├── runner.js           # C#→JS 模拟执行器
 │   ├── grader.js           # 题目要求、附加用例和输出对照
+│   ├── csharp-highlight.js # C# 编辑器与教程代码块语法高亮
 │   ├── editor-caret.js     # 编辑区行号与桌面光标
 │   ├── storage.js          # 本地进度存储
 │   ├── project-kit.js      # 草稿和毕业项目的 ZIP 下载
 │   └── app.js              # 应用主逻辑（UI / 交互 / 专注模式）
-├── scripts/check-dotnet.cjs # 用 .NET SDK 对照课程样例
+├── scripts/
+│   ├── sync-version.cjs    # 同步 index.html 静态资源版本哈希
+│   └── check-dotnet.cjs    # 用 .NET SDK 对照课程样例
 ├── .nojekyll               # GitHub Pages 直发标记
 └── README.md
 ```

@@ -5,26 +5,31 @@
     'use strict';
 
     const KEYWORDS = new Set([
-        'abstract', 'as', 'base', 'bool', 'break', 'byte', 'case', 'catch', 'char', 'checked',
-        'class', 'const', 'continue', 'decimal', 'default', 'delegate', 'do', 'double', 'else',
-        'enum', 'event', 'explicit', 'extern', 'false', 'finally', 'fixed', 'float', 'for',
-        'foreach', 'goto', 'if', 'implicit', 'in', 'int', 'interface', 'internal', 'is', 'lock',
-        'long', 'namespace', 'new', 'null', 'object', 'operator', 'out', 'override', 'params',
-        'private', 'protected', 'public', 'readonly', 'record', 'ref', 'return', 'sbyte',
-        'sealed', 'short', 'sizeof', 'stackalloc', 'static', 'string', 'struct', 'switch',
-        'this', 'throw', 'true', 'try', 'typeof', 'uint', 'ulong', 'unchecked', 'unsafe',
-        'ushort', 'using', 'var', 'virtual', 'void', 'volatile', 'while', 'async', 'await',
-        'get', 'set', 'init', 'value', 'where', 'select', 'from'
+        'abstract', 'and', 'as', 'async', 'await', 'base', 'bool', 'break', 'byte', 'case',
+        'catch', 'char', 'checked', 'class', 'const', 'continue', 'decimal', 'default',
+        'delegate', 'do', 'double', 'dynamic', 'else', 'enum', 'event', 'explicit', 'extern',
+        'false', 'finally', 'fixed', 'float', 'for', 'foreach', 'from', 'get', 'goto', 'group',
+        'if', 'implicit', 'in', 'init', 'int', 'interface', 'internal', 'into', 'is', 'join',
+        'let', 'lock', 'long', 'nameof', 'namespace', 'new', 'not', 'null', 'object',
+        'operator', 'or', 'orderby', 'out', 'override', 'params', 'partial', 'private',
+        'protected', 'public', 'readonly', 'record', 'ref', 'required', 'return', 'sbyte',
+        'sealed', 'select', 'set', 'short', 'sizeof', 'stackalloc', 'static', 'string',
+        'struct', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'uint', 'ulong',
+        'unchecked', 'unsafe', 'ushort', 'using', 'value', 'var', 'virtual', 'void',
+        'volatile', 'when', 'where', 'while', 'yield'
     ]);
 
     const TYPES = new Set([
-        'Console', 'Math', 'String', 'Int32', 'Double', 'Boolean', 'Convert', 'Environment',
-        'Array', 'List', 'Dictionary', 'HashSet', 'Queue', 'Stack', 'IEnumerable', 'Action',
-        'Func', 'Exception', 'ArgumentException', 'InvalidOperationException', 'StringBuilder',
-        'DateTime', 'Random', 'Program', 'File', 'Path', 'JsonSerializer'
+        'Console', 'Math', 'String', 'Int32', 'Double', 'Boolean', 'Decimal', 'Convert',
+        'Environment', 'Array', 'List', 'Dictionary', 'HashSet', 'Queue', 'Stack',
+        'KeyValuePair', 'IEnumerable', 'IList', 'IDictionary', 'IComparable', 'Action', 'Func',
+        'Exception', 'FormatException', 'DivideByZeroException', 'IndexOutOfRangeException',
+        'ArgumentException', 'ArgumentNullException', 'ArgumentOutOfRangeException',
+        'InvalidOperationException', 'StringBuilder', 'DateTime', 'TimeSpan', 'Guid',
+        'Random', 'Task', 'Program', 'File', 'Path', 'JsonSerializer'
     ]);
 
-    const TOKEN_RE = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|\$?@"(?:""|[^"])*(?:"|$)|\$?"(?:\\.|[^"\\\n])*(?:"|$)|'(?:\\.|[^'\\\n])*(?:'|$)|\b\d+(?:\.\d+)?[fFdDmMlLuU]*\b|\b[A-Za-z_]\w*\b/g;
+    const TOKEN_RE = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|(?:\$@|@\$|@)"(?:""|[^"])*(?:"|$)|\$?"(?:\\.|[^"\\\n])*(?:"|$)|'(?:\\.|[^'\\\n])*(?:'|$)|\b\d+(?:\.\d+)?[fFdDmMlLuU]*\b|\b[A-Za-z_]\w*\b/g;
 
     function escapeHtml(text) {
         return String(text)

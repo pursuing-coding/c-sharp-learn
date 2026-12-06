@@ -5,6 +5,7 @@
     const finalLessonId = 'c13l3';
     const firstLocalIndex = allLessons.findIndex(item => item.id === 'c8l1');
     const sidebar = $('sidebar');
+    const sidebarScrim = $('sidebarScrim');
     const sidebarBody = $('sidebarBody');
     const catalogButton = $('btnCatalog');
     const tutorial = $('tutorial');
@@ -16,6 +17,9 @@
     const hintPanel = $('hintPanel');
     const hintButton = $('btnHint');
 
+    const checkIconSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+    const lockIconSvg = '<span class="lesson-lock" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>';
+
     const view = {
         editor: $('codeInput'), output: $('outputContent'), run: $('btnRun'), status: $('runStatus'),
         inputArea: $('inputArea'), input: $('stdinInput'), submit: $('btnSubmitInput'), inputHint: $('inputHint'),
@@ -25,6 +29,7 @@
     let currentIndex = 0;
     let activeRun = null;
     let toastTimer;
+    let themeFadeTimer;
     let focusOpener;
     let loadedDraft = null;
     let composing = false;
@@ -32,6 +37,16 @@
     let resetAt = Storage.getResetAt();
     let diagnostic;
     let retryCase;
+
+    // Keyboard-only focus rings (never shown on mouse/touch clicks)
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Tab' || event.key === 'Escape' || event.key.startsWith('Arrow')) {
+            document.documentElement.classList.add('is-keyboard-nav');
+        }
+    }, true);
+    document.addEventListener('pointerdown', () => {
+        document.documentElement.classList.remove('is-keyboard-nav');
+    }, true);
 
     function currentLesson() {
         return allLessons[currentIndex].lesson;
@@ -51,18 +66,35 @@
     function applyTheme(theme) {
         const value = theme === 'dark' ? 'dark' : 'light';
         document.documentElement.dataset.theme = value;
-        $('btnTheme').setAttribute('aria-pressed', String(value === 'light'));
+        $('btnTheme').setAttribute('aria-pressed', String(value === 'dark'));
         const meta = $('themeColor');
-        if (meta) meta.content = value === 'dark' ? '#0c0e16' : '#f4f5fb';
+        if (meta) meta.content = value === 'dark' ? '#111317' : '#ffffff';
     }
 
     function toggleTheme() {
         const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-        applyTheme(next);
-        try {
-            localStorage.setItem('csharp_theme', next);
-            localStorage.setItem('pursuing-coding.theme', next);
-        } catch {}
+        const persist = () => {
+            applyTheme(next);
+            try {
+                localStorage.setItem('csharp_theme', next);
+                localStorage.setItem('pursuing-coding.theme', next);
+            } catch {}
+        };
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (typeof document.startViewTransition === 'function' && !reduced) {
+            document.documentElement.classList.add('is-theme-switching');
+            const transition = document.startViewTransition(() => persist());
+            transition.finished.finally(() => {
+                document.documentElement.classList.remove('is-theme-switching');
+            });
+            return;
+        }
+        document.documentElement.classList.add('is-theme-fading');
+        clearTimeout(themeFadeTimer);
+        persist();
+        themeFadeTimer = setTimeout(() => {
+            document.documentElement.classList.remove('is-theme-fading');
+        }, 240);
     }
 
     function saveDraft(view) {
@@ -82,7 +114,7 @@
 
     function updateDraftState() {
         const { status } = Storage.draftState(currentLesson().id, resetAt);
-        const label = { empty: '', saved: '草稿已保存', pending: '仅存于此页', conflict: '有两份草稿' }[status];
+        const label = { empty: '', saved: '已保存', pending: '仅存于此页', conflict: '有两份草稿' }[status];
         const state = $('draftState');
         if (state.textContent !== label) state.textContent = label;
         state.dataset.status = status;
@@ -104,8 +136,21 @@
 
     function setCatalog(open, returnFocus = false) {
         sidebar.classList.toggle('open', open);
+        if (sidebarScrim) sidebarScrim.hidden = !open;
         catalogButton.setAttribute('aria-expanded', String(open));
         if (returnFocus) catalogButton.focus();
+    }
+
+    function updateLessonFacts(completed = new Set(Storage.load().completedLessons)) {
+        const lesson = currentLesson();
+        const done = completed.has(lesson.id);
+        const usedAnswer = Storage.hasUsedAnswer(lesson.id, resetAt);
+        const pill = done
+            ? (usedAnswer
+                ? '<span class="fact-pill warn"><span class="fact-dot" aria-hidden="true"></span>已通过（参考过答案）</span>'
+                : '<span class="fact-pill done"><span class="fact-dot" aria-hidden="true"></span>已通关</span>')
+            : '<span class="fact-pill"><span class="fact-dot" aria-hidden="true"></span>进行中</span>';
+        $('lessonFacts').innerHTML = pill;
     }
 
     function renderProgress(progress = Storage.load()) {
@@ -122,28 +167,37 @@
                 const dot = count === chapter.lessons.length ? 'done' : count ? 'partial' : '';
                 const lessons = chapter.lessons.map(lesson => {
                     const index = indices.get(lesson.id);
+                    const num = String(index + 1).padStart(2, '0');
                     const done = completed.has(lesson.id);
                     const locked = !isUnlocked(index, completed);
                     const active = lesson.id === currentId;
-                    const icon = done ? '✓' : locked ? '🔒' : '○';
+                    const leftMark = done ? checkIconSvg : num;
+                    const lockMark = locked ? lockIconSvg : '';
                     const status = done ? '已完成' : locked ? '未解锁' : '可学习';
-                    return `<button type="button" class="sb-lesson${done ? ' done' : ''}${active ? ' active' : ''}" data-idx="${index}" ${active ? 'aria-current="step"' : ''} ${locked ? 'disabled' : ''}><span class="ls-icon" aria-hidden="true">${icon}</span><span class="ls-name">${lesson.title}</span><span class="sr-only">（${status}）</span></button>`;
+                    return `<button type="button" class="sb-lesson${done ? ' done' : ''}${active ? ' active' : ''}" data-idx="${index}" ${active ? 'aria-current="step"' : ''} ${locked ? 'disabled' : ''}><span class="ls-num" aria-hidden="true">${leftMark}</span><span class="ls-name">${lesson.title}</span>${lockMark}<span class="sr-only">（${status}）</span></button>`;
                 }).join('');
                 return `<div class="sb-chapter"><span class="ch-dot ${dot}" aria-hidden="true"></span>${chapter.title.replace(/^第 \d+ 章：/, '')}</div>${lessons}`;
             }).join('');
-            return `<div class="sb-stage">${stage.stage}</div>${chapters}`;
+            return `<section class="sb-stage-group"><div class="sb-stage">${stage.stage}</div>${chapters}</section>`;
         }).join('');
         if (activeButton !== null) sidebarBody.querySelector(`button[data-idx="${activeButton}"]`)?.focus({ preventScroll: true });
+
         const percent = Math.round(completed.size / allLessons.length * 100);
         $('progressFill').style.width = percent + '%';
-        $('progressText').textContent = `${completed.size}/${allLessons.length}`;
+        $('progressText').textContent = `${completed.size}/${allLessons.length} 关`;
+        if ($('progressPercent')) $('progressPercent').textContent = percent + '%';
+        $('catalogCount').textContent = `${completed.size}/${allLessons.length}`;
         document.querySelector('.progress-track').setAttribute('aria-valuenow', String(percent));
 
         $('btnPrev').disabled = currentIndex === 0;
         const nextIndex = currentIndex + 1;
         const atEnd = nextIndex === allLessons.length;
-        $('btnNext').disabled = atEnd || !isUnlocked(nextIndex, completed);
-        $('btnNext').title = atEnd ? '已到最后一关' : $('btnNext').disabled ? '完成本关后解锁' : '下一关 Alt+→';
+        const nextBtn = $('btnNext');
+        nextBtn.disabled = atEnd || !isUnlocked(nextIndex, completed);
+        if (nextBtn.disabled) nextBtn.removeAttribute('title');
+        else nextBtn.title = '下一关 Alt+→';
+
+        updateLessonFacts(completed);
         projectBridge.hidden = currentId !== finalLessonId || !completed.has(finalLessonId);
         renderOutputActions();
     }
@@ -160,13 +214,73 @@
         if (returnFocus) answerButton.focus();
     }
 
+    async function copyText(text) {
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch {}
+        try {
+            const area = document.createElement('textarea');
+            area.value = text;
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.append(area);
+            area.select();
+            const ok = document.execCommand('copy');
+            area.remove();
+            return ok;
+        } catch {
+            return false;
+        }
+    }
+
     function openAnswer() {
         const lesson = currentLesson();
-        Storage.markUsedAnswer(lesson.id, resetAt);
-        $('answerCode').textContent = lesson.answer;
+        if (!Storage.isCompleted(lesson.id, resetAt)) {
+            Storage.markUsedAnswer(lesson.id, resetAt);
+        }
+        const answerEl = $('answerCode');
+        if (globalThis.CSharpHighlight) {
+            answerEl.innerHTML = CSharpHighlight.highlightCSharp(lesson.answer);
+        } else {
+            answerEl.textContent = lesson.answer;
+        }
         answerPanel.hidden = false;
         answerButton.setAttribute('aria-expanded', 'true');
         $('btnCloseAnswer').focus();
+    }
+
+    function decorateTutorialCodeBlocks() {
+        const guide = $('lessonGuide');
+        guide.querySelectorAll('pre').forEach(pre => {
+            const codeEl = pre.querySelector('code');
+            const raw = (codeEl || pre).textContent;
+            if (codeEl && globalThis.CSharpHighlight) {
+                codeEl.innerHTML = CSharpHighlight.highlightCSharp(raw);
+            }
+            const wrap = document.createElement('div');
+            wrap.className = 'code-block-wrap';
+            pre.parentNode.insertBefore(wrap, pre);
+            wrap.appendChild(pre);
+
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'copy-snippet-btn';
+            copyBtn.textContent = '复制';
+            copyBtn.setAttribute('aria-label', '复制示例代码');
+            copyBtn.addEventListener('click', async () => {
+                const ok = await copyText(raw);
+                copyBtn.textContent = ok ? '已复制' : '复制失败';
+                if (ok) copyBtn.classList.add('copied');
+                setTimeout(() => {
+                    copyBtn.textContent = '复制';
+                    copyBtn.classList.remove('copied');
+                }, 1400);
+            });
+            wrap.appendChild(copyBtn);
+        });
     }
 
     function showOutput(view, text, isError = false, state = text ? 'result' : 'idle') {
@@ -188,7 +302,7 @@
     function markEdited(view) {
         const previous = Boolean(view.output.textContent);
         view.outputArea.dataset.state = previous ? 'stale' : 'idle';
-        view.outputState.textContent = previous ? '代码有改动 · 显示上次结果' : '当前代码尚未运行';
+        view.outputState.textContent = previous ? '代码已修改 · 显示上次结果' : '尚未运行';
         showDifference(view, '');
         setDiagnostic();
         setStatus(view);
@@ -210,13 +324,20 @@
         const locate = $('btnLocateError');
         const replay = $('btnReplayCase');
         const project = $('btnContinueProject');
+        const nextBtn = $('btnNextLesson');
         locate.hidden = !diagnostic;
         if (diagnostic) locate.textContent = `定位第 ${diagnostic.line} 行`;
         replay.hidden = !retryCase || Boolean(activeRun);
         project.hidden = projectBridge.hidden || (!focusModeOpen() && (
             projectBridge.open || view.outputArea.dataset.state !== 'result'
         ));
-        $('outputActions').hidden = locate.hidden && replay.hidden && project.hidden;
+        const canNext = !activeRun
+            && currentIndex + 1 < allLessons.length
+            && Storage.isCompleted(currentLesson().id, resetAt)
+            && view.outputArea.dataset.state === 'result'
+            && !view.output.classList.contains('has-error');
+        nextBtn.hidden = !canNext;
+        $('outputActions').hidden = locate.hidden && replay.hidden && project.hidden && nextBtn.hidden;
     }
 
     function setStatus(view, message = '', state = '') {
@@ -226,7 +347,8 @@
 
     function setRunning(view, running) {
         const label = running ? '停止' : '运行';
-        view.run.querySelector('span').textContent = label;
+        view.run.dataset.running = String(running);
+        view.run.querySelector('.run-label').textContent = label;
         view.run.setAttribute('aria-label', label + '代码');
     }
 
@@ -247,13 +369,16 @@
         if (index < 0 || index >= allLessons.length || !isUnlocked(index)) return false;
         cancelRun();
         currentIndex = index;
-        const lesson = currentLesson();
+        const entry = allLessons[index];
+        const lesson = entry.lesson;
+        $('lessonEyebrow').textContent = `${entry.stage.stage} · ${entry.chapter.title}`;
         $('lessonTitle').textContent = lesson.title;
         $('stepIndicator').textContent = `${index + 1}/${allLessons.length}`;
         const [guide, task = ''] = lesson.content.split('<h3>任务</h3>');
         $('lessonTask').hidden = !task;
         $('lessonTaskContent').innerHTML = task;
         $('lessonGuide').innerHTML = guide;
+        decorateTutorialCodeBlocks();
         $('focusTaskContent').innerHTML = task;
         $('focusTask').open = false;
         $('localRun').hidden = index < firstLocalIndex;
@@ -265,9 +390,13 @@
         const example = $('lessonGuide').querySelector('pre')?.textContent;
         $('hintExample').hidden = !example;
         $('hintExample').open = false;
-        $('hintExampleCode').textContent = example ?? '';
+        const hintCodeEl = $('hintExampleCode');
+        if (example && globalThis.CSharpHighlight) {
+            hintCodeEl.innerHTML = CSharpHighlight.highlightCSharp(example);
+        } else {
+            hintCodeEl.textContent = example ?? '';
+        }
         tutorial.scrollTop = 0;
-        document.querySelector('.workspace').scrollTop = 0;
         loadedDraft = Storage.getCode(lesson.id, resetAt);
         view.editor.value = loadedDraft ?? lesson.starterCode;
         view.editor.scrollTop = 0;
@@ -335,7 +464,7 @@
         const inputs = sample ? [...sample.inputs] : [];
         retryCase = sample;
         setRunning(view, true);
-        setStatus(view, '运行中');
+        setStatus(view, '运行中', 'info');
         showOutput(view, '', false, 'running');
         if (loadedDraft !== code) saveDraft(view);
 
@@ -343,12 +472,12 @@
             let result = sample ? await Grader.runCase(code, sample, signal) : await CodeRunner.run(code, inputs, { signal });
             while (!sample && result.status === 'input' && !signal.aborted && inputs.length < 32) {
                 showOutput(view, result.output, false, 'running');
-                setStatus(view, '等待输入');
+                setStatus(view, '等待输入', 'info');
                 const value = await waitForInput(view, inputs.length + 1, signal);
                 if (value === null || signal.aborted) return;
                 view.run.focus();
                 inputs.push(value);
-                setStatus(view, '运行中');
+                setStatus(view, '运行中', 'info');
                 result = await CodeRunner.run(code, inputs, { signal });
             }
             if (signal.aborted || activeRun !== session || Storage.getResetAt() !== resetAt) return;
@@ -371,7 +500,7 @@
                 return;
             }
 
-            setStatus(view, '正在验证');
+            setStatus(view, '正在验证', 'info');
             const note = await Grader.evaluate(lesson, code, result, inputs, signal);
             if (signal.aborted || activeRun !== session) return;
             if (Storage.getResetAt() !== resetAt || Storage.getCode(lesson.id, resetAt) !== code) {
@@ -389,9 +518,10 @@
             if (!Storage.isCompleted(lesson.id, resetAt)) {
                 const usedAnswer = Storage.hasUsedAnswer(lesson.id, resetAt);
                 const saved = Storage.completeLesson(lesson.id, usedAnswer ? 0 : 1, resetAt);
+                progressSignature = '';
                 renderProgress();
                 showToast(saved
-                    ? (usedAnswer ? '已通过，查看过参考答案，本关不计星' : '通关！获得一颗星')
+                    ? (usedAnswer ? '已通过（参考过答案）' : '已通关，下一关已解锁')
                     : '本关已通过，进度暂存在此页。', saved ? 'ok' : 'warn');
             }
         } catch (error) {
@@ -522,13 +652,30 @@
         const lineStart = startOfLine(value, start);
         const before = value.slice(lineStart, start);
         const leading = before.match(/^[ \t]*/)[0];
-        // A brace inside a line comment or string does not start a block.
         const code = before.replace(/\/\/.*|\/\*.*?(?:\*\/|$)|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)/g, '');
         const opensBlock = code.trimEnd().endsWith('{');
         const newline = '\n' + leading + (opensBlock ? indent : '');
         const closing = opensBlock && start === end ? value.slice(end).match(/^[ \t]*(?=\})/) : null;
         const replacement = closing ? newline + '\n' + leading : newline;
         editRange(editor, start, end + (closing?.[0].length ?? 0), replacement, start + newline.length);
+    }
+
+    function handleSmartBackspace(editor, start, end) {
+        if (start !== end || start === 0) return false;
+        const { value } = editor;
+        const pairs = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'" };
+        if (pairs[value[start - 1]] === value[start]) {
+            editRange(editor, start - 1, start + 1, '', start - 1);
+            return true;
+        }
+        const lineStart = startOfLine(value, start);
+        const before = value.slice(lineStart, start);
+        if (before.length > 0 && /^ +$/.test(before)) {
+            const removeCount = before.length % 4 || 4;
+            editRange(editor, start - removeCount, start, '', start - removeCount);
+            return true;
+        }
+        return false;
     }
 
     function handleEditorKey(event, view) {
@@ -552,6 +699,22 @@
             return;
         }
         if (event.altKey || event.metaKey || event.ctrlKey) return;
+        if (event.key === 'Tab') {
+            event.preventDefault();
+            if (!event.shiftKey && start === end && !editor.value.slice(startOfLine(editor.value, start), end).includes('\n')) {
+                const lineStart = startOfLine(editor.value, start);
+                const col = start - lineStart;
+                const spaces = ' '.repeat(4 - (col % 4));
+                editRange(editor, start, end, spaces, start + spaces.length);
+            } else {
+                indentLines(editor, event.shiftKey);
+            }
+            return;
+        }
+        if (event.key === 'Backspace' && !event.shiftKey && handleSmartBackspace(editor, start, end)) {
+            event.preventDefault();
+            return;
+        }
         if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             insertNewline(editor, start, end);
@@ -587,7 +750,11 @@
     });
     view.editor.addEventListener('keydown', event => handleEditorKey(event, view));
 
-    $('btnReset').onclick = () => replaceEditorCode(view, currentLesson().starterCode);
+    $('btnReset').onclick = () => {
+        const changed = view.editor.value !== currentLesson().starterCode;
+        replaceEditorCode(view, currentLesson().starterCode);
+        setStatus(view, changed ? '已重置为初始代码' : '已是初始代码');
+    };
     view.clear.onclick = () => {
         retryCase = null;
         showOutput(view, '', false, activeRun ? 'running' : 'idle');
@@ -603,6 +770,10 @@
     };
     $('btnReplayCase').onclick = () => {
         if (retryCase && !activeRun) run(view, retryCase);
+    };
+    $('btnNextLesson').onclick = () => {
+        closeFocus();
+        loadLesson(currentIndex + 1);
     };
     $('btnDownloadDraft').onclick = () => {
         const id = currentLesson().id;
@@ -632,9 +803,11 @@
     answerButton.onclick = () => answerPanel.hidden ? openAnswer() : closeAnswer();
     $('btnCloseAnswer').onclick = () => closeAnswer(true);
     $('btnCopyAnswer').onclick = () => {
+        const lesson = currentLesson();
+        const completed = Storage.isCompleted(lesson.id, resetAt);
         closeAnswer();
-        replaceEditorCode(view, currentLesson().answer);
-        showToast('已复制参考答案到编辑器，本关不计星');
+        replaceEditorCode(view, lesson.answer);
+        showToast(completed ? '已复制参考答案到编辑器' : '已复制到编辑器（已记录查看参考答案）');
     };
 
     $('btnPrev').onclick = () => loadLesson(currentIndex - 1);
@@ -647,6 +820,11 @@
         closeFocus();
     });
     catalogButton.onclick = () => setCatalog(!sidebar.classList.contains('open'));
+    $('btnCloseCatalog')?.addEventListener('click', () => setCatalog(false, true));
+    if (sidebarScrim) sidebarScrim.onclick = () => setCatalog(false);
+    const desktopMq = matchMedia('(min-width: 981px)');
+    const syncDesktopDrawer = e => { if (e.matches && sidebar.classList.contains('open')) setCatalog(false); };
+    desktopMq.addEventListener?.('change', syncDesktopDrawer);
     sidebarBody.addEventListener('click', event => {
         const button = event.target.closest('button[data-idx]');
         if (!button || !loadLesson(Number(button.dataset.idx))) return;
@@ -658,6 +836,7 @@
         cancelRun();
         const result = Storage.reset();
         resetAt = result.epoch;
+        progressSignature = '';
         loadLesson(0);
         setCatalog(false);
         showToast(result.persisted ? '进度已重置' : '本页进度已重置，浏览器存储暂时不可用。', result.persisted ? 'ok' : 'warn');
@@ -683,6 +862,7 @@
         if (latest.resetAt !== resetAt || !isUnlocked(currentIndex, new Set(latest.completedLessons))) {
             resetAt = latest.resetAt;
             closeFocus();
+            progressSignature = '';
             loadLesson(0);
             return;
         }
@@ -693,6 +873,7 @@
             loadedDraft = draft;
             const source = draft ?? lesson.starterCode;
             if (view.editor.value !== source) view.editor.value = source;
+            refreshEditor();
             markEdited(view);
             setStatus(view, '草稿已从其他页面更新');
         }

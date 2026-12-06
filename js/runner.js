@@ -93,13 +93,13 @@ function createSimulator() {
 
         let fn;
         try {
-            fn = new Function('__out', '__outNoNl', '__readline', '__intDiv', '__parseInt', '__parseDouble', '__format', '__join', '__replace', '__substring', '__array', translated.code);
+            fn = new Function('__out', '__outNoNl', '__readline', '__intDiv', '__parseInt', '__parseDouble', '__tryParseInt', '__tryParseDouble', '__toString', '__format', '__join', '__replace', '__substring', '__array', '__list', '__dict', '__convert', '__sort', '__reverse', '__matchErr', translated.code);
         } catch (error) {
             return { output: '【语法检查错误】' + error.message, status: 'error', kind: 'compile' };
         }
         try {
-            fn(__out, __outNoNl, __readline, intDivide, parseInt32, parseDouble, formatArg,
-                (separator, values) => values.join(separator), replaceString, substring, fixedArray);
+            fn(__out, __outNoNl, __readline, intDivide, parseInt32, parseDouble, tryParseInt32, tryParseDouble, toCsString, formatArg,
+                (separator, values) => values.join(separator), replaceString, substring, fixedArray, createList, createDict, convertHelper, sortCollection, arr => arr.reverse(), matchException);
         } catch (e) {
             if (pendingInput !== undefined) return { output: pendingInput, status: 'input' };
             output.push('【运行时错误】' + (e.message || String(e)) + '\n');
@@ -110,14 +110,26 @@ function createSimulator() {
             : { output: pendingInput, status: 'input' };
     }
 
+    function taggedError(message, csType) {
+        const error = new Error(message);
+        if (csType) error.__csType = csType;
+        return error;
+    }
+
+    function matchException(error, typeName) {
+        if (!typeName || typeName === 'Exception') return true;
+        if (error && error.__csType === typeName) return true;
+        return false;
+    }
+
     function intDivide(left, right) {
-        if (right === 0) throw new Error('整数不能除以 0');
+        if (right === 0) throw taggedError('整数不能除以 0', 'DivideByZeroException');
         return Math.trunc(left / right);
     }
 
     function substring(text, start, length = text.length - start) {
         if (!Number.isInteger(start) || !Number.isInteger(length) || start < 0 || length < 0 || start + length > text.length) {
-            throw new Error('Substring 的起点或长度超出了字符串范围');
+            throw taggedError('Substring 的起点或长度超出了字符串范围', 'ArgumentOutOfRangeException');
         }
         return text.slice(start, start + length);
     }
@@ -125,7 +137,7 @@ function createSimulator() {
     function fixedArray(values) {
         function checkIndex(key) {
             if (typeof key === 'string' && /^-?\d+$/.test(key) && (Number(key) < 0 || Number(key) >= values.length)) {
-                throw new Error('数组下标超出范围：' + key);
+                throw taggedError('数组下标超出范围：' + key, 'IndexOutOfRangeException');
             }
         }
         return new Proxy(values, {
@@ -140,18 +152,120 @@ function createSimulator() {
         });
     }
 
+    function sortCollection(arr) {
+        const allNumbers = arr.length > 0 && arr.every(item => typeof item === 'number');
+        return arr.sort(allNumbers ? (a, b) => a - b : (a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
+    }
+
+    function createList(items = []) {
+        const list = [...items];
+        Object.defineProperties(list, {
+            Count: { get() { return this.length; }, configurable: true },
+            Add: { value(item) { this.push(item); }, configurable: true },
+            Remove: { value(item) { const i = this.indexOf(item); if (i < 0) return false; this.splice(i, 1); return true; }, configurable: true },
+            RemoveAt: { value(index) { if (index < 0 || index >= this.length) throw taggedError('索引超出范围', 'ArgumentOutOfRangeException'); this.splice(index, 1); }, configurable: true },
+            Insert: { value(index, item) { if (index < 0 || index > this.length) throw taggedError('索引超出范围', 'ArgumentOutOfRangeException'); this.splice(index, 0, item); }, configurable: true },
+            Clear: { value() { this.length = 0; }, configurable: true },
+            Contains: { value(item) { return this.includes(item); }, configurable: true },
+            IndexOf: { value(item) { return this.indexOf(item); }, configurable: true },
+            Sort: { value() { return sortCollection(this); }, configurable: true },
+            Reverse: { value() { return this.reverse(); }, configurable: true },
+            ToArray: { value() { return fixedArray([...this]); }, configurable: true },
+        });
+        return list;
+    }
+
+    function createDict(entries = []) {
+        const map = new Map(entries);
+        const resolveKey = key => {
+            if (map.has(key)) return key;
+            if (typeof key === 'string' && /^-?\d+$/.test(key)) {
+                const numeric = Number(key);
+                if (map.has(numeric)) return numeric;
+            }
+            return key;
+        };
+        const api = {
+            Add(key, value) {
+                if (map.has(key)) throw taggedError('字典中已存在相同的键：' + key, 'ArgumentException');
+                map.set(key, value);
+            },
+            ContainsKey: key => map.has(key),
+            ContainsValue(value) {
+                for (const item of map.values()) if (item === value) return true;
+                return false;
+            },
+            Remove: key => map.delete(key),
+            Clear: () => map.clear(),
+            TryGetValue(key) {
+                return map.has(key);
+            },
+        };
+        return new Proxy({}, {
+            get(_, prop) {
+                if (prop === Symbol.iterator) {
+                    return function* () {
+                        for (const [Key, Value] of map.entries()) yield { Key, Value };
+                    };
+                }
+                if (typeof prop === 'symbol') return undefined;
+                if (prop === 'Count') return map.size;
+                if (prop === 'Keys') return createList([...map.keys()]);
+                if (prop === 'Values') return createList([...map.values()]);
+                if (prop === 'toString') return () => 'System.Collections.Generic.Dictionary';
+                if (prop === 'valueOf') return undefined;
+                if (Object.hasOwn(api, prop)) return api[prop];
+                const resolved = resolveKey(prop);
+                if (map.has(resolved)) return map.get(resolved);
+                throw taggedError('字典中找不到键：' + String(prop), 'KeyNotFoundException');
+            },
+            set(_, prop, value) {
+                map.set(resolveKey(prop), value);
+                return true;
+            },
+        });
+    }
+
     function parseInt32(value) {
-        if (!/^[+-]?\d+$/.test(String(value ?? '').trim())) throw new Error('输入不是有效的整数');
+        if (!/^[+-]?\d+$/.test(String(value ?? '').trim())) throw taggedError('输入不是有效的整数', 'FormatException');
         const number = Number(value);
-        if (number < -2147483648 || number > 2147483647) throw new Error('整数超出 int 范围');
+        if (number < -2147483648 || number > 2147483647) throw taggedError('整数超出 int 范围', 'OverflowException');
         return number;
     }
 
     function parseDouble(value) {
         const text = String(value ?? '').trim();
-        if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) throw new Error('输入不是有效的数字');
+        if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) throw taggedError('输入不是有效的数字', 'FormatException');
         return Number(text);
     }
+
+    function tryParseInt32(value) {
+        try { return { ok: true, value: parseInt32(value) }; }
+        catch { return { ok: false, value: 0 }; }
+    }
+
+    function tryParseDouble(value) {
+        try { return { ok: true, value: parseDouble(value) }; }
+        catch { return { ok: false, value: 0 }; }
+    }
+
+    function toCsString(value, format) {
+        if (typeof value === 'boolean') return value ? 'True' : 'False';
+        if (typeof value === 'number' && typeof format === 'string' && format) {
+            const fixed = format.match(/^[fFnN](\d*)$/);
+            if (fixed) return value.toFixed(fixed[1] ? Number(fixed[1]) : 2);
+            const zeroes = format.match(/^0\.(0+)$/);
+            if (zeroes) return value.toFixed(zeroes[1].length);
+        }
+        return formatArg(value);
+    }
+
+    const convertHelper = {
+        ToInt32: value => typeof value === 'number' ? Math.round(value) : parseInt32(value),
+        ToDouble: value => typeof value === 'number' ? value : parseDouble(value),
+        ToString: value => formatArg(value),
+        ToBoolean: value => Boolean(value),
+    };
 
     function replaceString(text, search, replacement) {
         if (!search) throw new Error('查找的字符串不能为空');
@@ -165,11 +279,66 @@ function createSimulator() {
     }
 
     // ===== Translation Pipeline =====
+    function extractEnums(code) {
+        let js = code;
+        let enumsJs = '';
+        const enumRegex = /\b(?:(?:public|internal|private|protected)\s+)?enum\s+(\w+)\s*\{/g;
+        let em;
+        let declarationText = maskLiterals(js);
+        while ((em = enumRegex.exec(declarationText)) !== null) {
+            const enumName = em[1];
+            const braceStart = em.index + em[0].length - 1;
+            const braceEnd = findMatchingBrace(js, braceStart);
+            if (braceEnd === -1) break;
+            const members = js.slice(braceStart + 1, braceEnd)
+                .split(',')
+                .map(item => item.trim().split('=')[0].trim())
+                .filter(Boolean);
+            enumsJs += `const ${enumName} = Object.freeze({ ${members.map(m => `${m}: ${JSON.stringify(m)}`).join(', ')} });\n`;
+            js = js.slice(0, em.index) + js.slice(braceEnd + 1);
+            declarationText = maskLiterals(js);
+            enumRegex.lastIndex = em.index;
+        }
+        return { code: js, enumsJs };
+    }
+
+    function braceDepths(text) {
+        const depths = new Uint16Array(text.length);
+        let depth = 0;
+        for (let i = 0; i < text.length; i++) {
+            depths[i] = depth;
+            if (text[i] === '{') depth++;
+            else if (text[i] === '}' && depth > 0) depth--;
+        }
+        return depths;
+    }
+
+    function stripNamespaces(code) {
+        let js = code.replace(/^\s*namespace\s+[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*;\s*/gm, '');
+        const nsRegex = /\bnamespace\s+[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*\{/g;
+        let nm;
+        let masked = maskLiterals(js);
+        while ((nm = nsRegex.exec(masked)) !== null) {
+            const braceStart = nm.index + nm[0].length - 1;
+            const braceEnd = findMatchingBrace(js, braceStart);
+            if (braceEnd === -1) break;
+            js = js.slice(0, nm.index) + js.slice(braceStart + 1, braceEnd) + js.slice(braceEnd + 1);
+            masked = maskLiterals(js);
+            nsRegex.lastIndex = nm.index;
+        }
+        return js;
+    }
+
     function translateToJs(code, entry) {
         let js = code;
 
-        // 2. Strip using statements
+        // 2. Strip using statements & namespaces
         js = js.replace(/^\s*using\s+[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*;\s*/gm, '');
+        js = stripNamespaces(js);
+
+        // 2.5. Extract enum declarations
+        const extractedEnums = extractEnums(js);
+        js = extractedEnums.code;
 
         // 3. Extract ALL class blocks, translate each to JS class
         const classBlocks = extractAllClasses(js);
@@ -177,7 +346,7 @@ function createSimulator() {
         // 4. Find the "Program" class (has Main), extract Main body
         let mainBody = null;
         let overloads;
-        let otherCode = '';
+        let otherCode = extractedEnums.enumsJs;
         for (const cb of classBlocks) {
             if (cb.isProgram) {
                 mainBody = cb.mainBody;
@@ -191,9 +360,6 @@ function createSimulator() {
         const mainJs = translateStatements(entry ?? mainBody ?? js, '', new Map(), overloads);
 
         // 6. Translate other class code (methods already translated in extractAllClasses)
-        // But we still need to translate statements inside method bodies that weren't handled
-        // Actually extractAllClasses already calls translateStatements on method bodies
-
         const finalJs = `${otherCode}\n${mainJs}`;
         return { code: finalJs };
     }
@@ -203,9 +369,8 @@ function createSimulator() {
         const blocks = [];
 
         // First, strip out interface blocks entirely (JS doesn't need them)
-        // Use regex to find `interface Name { ... }` and remove them
         let codeWithoutInterfaces = code;
-        const ifaceRegex = /\binterface\s+\w+\s*\{/g;
+        const ifaceRegex = /\b(?:(?:public|internal|private|protected)\s+)?interface\s+\w+\s*\{/g;
         let im;
         let declarationText = maskLiterals(codeWithoutInterfaces);
         while ((im = ifaceRegex.exec(declarationText)) !== null) {
@@ -219,43 +384,39 @@ function createSimulator() {
             ifaceRegex.lastIndex = im.index;
         }
 
-        // Also strip enum blocks (JS doesn't need them, but enum variable usage should still work)
-        // Actually keep enums — they become objects. Skip for now.
-
-        // Also strip `: InterfaceName` from class declarations where base is an interface
-        // (interfaces were already removed, so any remaining base class name that doesn't
-        //  have a class definition is an interface)
         const knownClasses = new Set();
-        const classScanRegex = /\bclass\s+(\w+)/g;
+        const classScanRegex = /\b(?:(?:public|internal|private|protected)\s+)?(?:(?:abstract|sealed)\s+)?class\s+(\w+)/g;
         let scm;
         while ((scm = classScanRegex.exec(declarationText)) !== null) knownClasses.add(scm[1]);
 
         let m;
+        const classHeaderRe = /\b(?:(?:public|internal|private|protected)\s+)?(?:(?:abstract|sealed)\s+)?class\s+(\w+)(?:\s*:\s*([^{]+))?\s*\{/g;
+        const pickBaseClass = baseClause => {
+            if (!baseClause) return null;
+            const names = baseClause.split(',').map(part => part.trim().split(/[\s<]/)[0]);
+            return names.find(name => knownClasses.has(name)) || null;
+        };
 
-        // Parse each class, collect its fields
-        const classFields = {}; // className → [field names]
-        const classRegex2 = /\bclass\s+(\w+)(?:\s*:\s*(\w+))?\s*\{/g;
-        while ((m = classRegex2.exec(declarationText)) !== null) {
+        // Parse each class, collect its fields & properties
+        const classFields = {}; // className → { own: [member names], base }
+        classHeaderRe.lastIndex = 0;
+        while ((m = classHeaderRe.exec(declarationText)) !== null) {
             const className = m[1];
-            let baseClass = m[2] || null;
-            // If base is not a known class, it's an interface — strip it
-            if (baseClass && !knownClasses.has(baseClass)) baseClass = null;
+            const baseClass = pickBaseClass(m[2]);
             const braceStart = m.index + m[0].length - 1;
             const braceEnd = findMatchingBrace(codeWithoutInterfaces, braceStart);
             if (braceEnd === -1) continue;
             const body = codeWithoutInterfaces.substring(braceStart + 1, braceEnd);
-            const fields = [];
-            body.replace(/public\s+(?:int|double|string|bool|char)\s+(\w+)\s*;/g, (match, name) => { fields.push(name); return ''; });
-            classFields[className] = { own: fields, base: baseClass };
-            classRegex2.lastIndex = braceEnd + 1;
+            const memberNames = collectOwnMembers(body).names;
+            classFields[className] = { own: memberNames, base: baseClass };
+            classHeaderRe.lastIndex = braceEnd + 1;
         }
 
         // Now actually translate each class
-        const classRegex3 = /\bclass\s+(\w+)(?:\s*:\s*(\w+))?\s*\{/g;
-        while ((m = classRegex3.exec(declarationText)) !== null) {
+        const classHeaderRe2 = /\b(?:(?:public|internal|private|protected)\s+)?(?:(?:abstract|sealed)\s+)?class\s+(\w+)(?:\s*:\s*([^{]+))?\s*\{/g;
+        while ((m = classHeaderRe2.exec(declarationText)) !== null) {
             const className = m[1];
-            let baseClass = m[2] || null;
-            if (baseClass && !knownClasses.has(baseClass)) baseClass = null;
+            const baseClass = pickBaseClass(m[2]);
             const braceStart = m.index + m[0].length - 1;
             const braceEnd = findMatchingBrace(codeWithoutInterfaces, braceStart);
             if (braceEnd === -1) continue;
@@ -274,7 +435,7 @@ function createSimulator() {
             const isProgram = /\bstatic\s+(?:void|int)\s+Main\s*\(/.test(maskLiterals(body));
             const result = parseClassBody(body, className, baseClass, isProgram, accessibleFields);
             blocks.push({ ...result, className, baseClass });
-            classRegex3.lastIndex = braceEnd + 1;
+            classHeaderRe2.lastIndex = braceEnd + 1;
         }
         const named = new Map(blocks.map(block => [block.className, block]));
         const ordered = [];
@@ -294,28 +455,118 @@ function createSimulator() {
         return ordered;
     }
 
-    function parseClassBody(body, className, baseClass, isProgram, accessibleFields) {
-        let mainBody = '';
+    const primitiveTypeRe = '(?:int|double|float|long|decimal|short|byte|string|bool|char|object)\\??';
 
-        // Extract public fields (own fields only — inherited handled via accessibleFields)
-        const fields = [];
-        const stripped = body;
-        for (const [, type, name] of maskLiterals(body).matchAll(/\bpublic\s+(int|double|string|bool|char)\s+(\w+)\s*;/g)) {
-            fields.push({ type, name });
+    function collectOwnMembers(body) {
+        const masked = maskLiterals(body);
+        const depths = braceDepths(masked);
+        const storageFields = [];
+        const fullProps = [];
+        const exprProps = [];
+        const names = [];
+
+        // Auto-properties: public int Balance { get; private set; } [= expr;]
+        const autoPropRe = new RegExp(`\\b(?:public|private|protected)\\s+(?:virtual\\s+|override\\s+)?(${primitiveTypeRe}|[A-Z]\\w*\\??)\\s+(\\w+)\\s*\\{\\s*get\\s*;\\s*(?:(?:private|protected)\\s+)?(?:set|init)?\\s*;?\\s*\\}(?:\\s*=\\s*([^;]+)\\s*;)?`, 'g');
+        for (const match of masked.matchAll(autoPropRe)) {
+            if (depths[match.index] !== 0) continue;
+            const type = match[1].replace(/\?$/, '');
+            const name = match[2];
+            const eqOffset = body.slice(match.index, match.index + match[0].length).indexOf('=');
+            const initial = match[3] && eqOffset !== -1
+                ? body.slice(match.index + eqOffset + 1, match.index + match[0].lastIndexOf(';')).trim()
+                : null;
+            if (!names.includes(name)) {
+                names.push(name);
+                storageFields.push({ type, name, initial });
+            }
         }
 
-        // Extract methods
-        const methodRegex = /(?:public|private|protected|static)?\s*(?:virtual|override|abstract)?\s*(?:public|private|protected|static)?\s*((?:int|double|string|void|bool|char|[A-Z]\w*)(?:\s*\[\s*\])?)\s+(\w+)\s*\(([^)]*)\)\s*\{/g;
+        // Expression-bodied properties: public int X => _x;
+        const exprPropRe = new RegExp(`\\b(?:public|private|protected)\\s+(?:virtual\\s+|override\\s+|new\\s+)?(?:${primitiveTypeRe}|[A-Z]\\w*\\??)\\s+(\\w+)\\s*=>\\s*([^;]+);`, 'g');
+        for (const match of masked.matchAll(exprPropRe)) {
+            if (depths[match.index] !== 0) continue;
+            const name = match[1];
+            const arrowIdx = body.indexOf('=>', match.index);
+            const semiIdx = match.index + match[0].length - 1;
+            const expr = body.slice(arrowIdx + 2, semiIdx).trim();
+            if (!names.includes(name)) names.push(name);
+            exprProps.push({ name, expr });
+        }
+
+        // Full properties with get { ... } / set { ... }
+        const fullPropRe = new RegExp(`\\b(?:public|private|protected)\\s+(?:virtual\\s+|override\\s+)?(?:${primitiveTypeRe}|[A-Z]\\w*\\??)\\s+(\\w+)\\s*\\{(?=\\s*(?:get|set)\\s*\\{)`, 'g');
+        for (const match of masked.matchAll(fullPropRe)) {
+            if (depths[match.index] !== 0) continue;
+            const name = match[1];
+            const braceStart = match.index + match[0].length - 1;
+            const braceEnd = findMatchingBrace(body, braceStart);
+            if (braceEnd === -1) continue;
+            const propBody = body.slice(braceStart + 1, braceEnd);
+            if (!names.includes(name)) names.push(name);
+            fullProps.push({ name, propBody });
+        }
+
+        // Fields: public/private/protected [readonly] Type a, b; or Type name = expr;
+        const fieldRe = new RegExp(`\\b(?:public|private|protected)\\s+(?:readonly\\s+)?(${primitiveTypeRe}|[A-Z]\\w*\\??)\\s+(\\w+(?:\\s*,\\s*\\w+)*|\\w+\\s*=\\s*[^;{}]+)\\s*;`, 'g');
+        for (const match of masked.matchAll(fieldRe)) {
+            if (depths[match.index] !== 0) continue;
+            const type = match[1].replace(/\?$/, '');
+            const rawSlice = body.slice(match.index, match.index + match[0].length);
+            const declTail = rawSlice.replace(new RegExp(`^\\b(?:public|private|protected)\\s+(?:readonly\\s+)?(?:${primitiveTypeRe}|[A-Z]\\w*\\??)\\s+`), '').replace(/;\s*$/, '');
+            if (declTail.includes('=')) {
+                const eqIdx = declTail.indexOf('=');
+                const name = declTail.slice(0, eqIdx).trim();
+                const initial = declTail.slice(eqIdx + 1).trim();
+                if (!names.includes(name)) {
+                    names.push(name);
+                    storageFields.push({ type, name, initial });
+                }
+            } else {
+                for (const name of declTail.split(',').map(n => n.trim()).filter(Boolean)) {
+                    if (!names.includes(name)) {
+                        names.push(name);
+                        storageFields.push({ type, name, initial: null });
+                    }
+                }
+            }
+        }
+
+        return { storageFields, fullProps, exprProps, names };
+    }
+
+    function parseClassBody(body, className, baseClass, isProgram, accessibleFields) {
+        let mainBody = '';
+        const { storageFields: fields, fullProps, exprProps } = collectOwnMembers(body);
+        const stripped = body;
+
+        // Extract block-bodied and expression-bodied methods
+        const methodRegex = /(?:public|private|protected|static)?\s*(?:virtual|override|abstract|sealed)?\s*(?:public|private|protected|static)?\s*((?:int|double|float|long|decimal|short|byte|string|void|bool|char|object|[A-Z]\w*)(?:\s*\?)?(?:\s*<[^<>]+>)?(?:\s*\[\s*\])?)\s+(\w+)\s*\(([^)]*)\)\s*(?:\{|=>)/g;
         let m;
         const methods = [];
         const declarations = maskLiterals(stripped);
+        const depths = braceDepths(declarations);
         while ((m = methodRegex.exec(declarations)) !== null) {
+            if (depths[m.index] !== 0) continue;
+            const returnType = m[1].trim();
             const methodName = m[2];
             const params = m[3];
-            const braceStart = m.index + m[0].length - 1;
-            const braceEnd = findMatchingBrace(stripped, braceStart);
-            if (braceEnd === -1) continue;
-            const methodBody = stripped.substring(braceStart + 1, braceEnd);
+            const isArrow = m[0].endsWith('=>');
+            let methodBody;
+            let bodyEnd;
+            if (isArrow) {
+                const arrowStart = m.index + m[0].length;
+                const semiIndex = declarations.indexOf(';', arrowStart);
+                if (semiIndex === -1) continue;
+                const expr = stripped.slice(arrowStart, semiIndex).trim();
+                methodBody = returnType === 'void' ? ` ${expr}; ` : ` return ${expr}; `;
+                bodyEnd = semiIndex;
+            } else {
+                const braceStart = m.index + m[0].length - 1;
+                const braceEnd = findMatchingBrace(stripped, braceStart);
+                if (braceEnd === -1) continue;
+                methodBody = stripped.substring(braceStart + 1, braceEnd);
+                bodyEnd = braceEnd;
+            }
 
             const jsParams = params.split(',')
                 .map(p => p.trim().split(/\s+/).at(-1))
@@ -328,25 +579,33 @@ function createSimulator() {
                 const signature = params.split(',').map(p => p.trim().split(/\s+/).slice(0, -1).join('').trim()).filter(Boolean);
                 methods.push({ name: methodName, params: jsParams, signature, source: methodBody, typedParams: params });
             }
-            methodRegex.lastIndex = braceEnd + 1;
+            methodRegex.lastIndex = bodyEnd + 1;
         }
 
-        // Extract constructor (按实际类名匹配)
-        const ctorRegex2 = new RegExp('public\\s+' + className + '\\s*\\(([^)]*)\\)\\s*\\{', 'g');
+        // Extract constructor (including optional : base(...))
+        const ctorRegex2 = new RegExp('(?:public|private|protected)\\s+' + className + '\\s*\\(([^)]*)\\)(?:\\s*:\\s*base\\s*\\(([^)]*)\\))?\\s*\\{', 'g');
         let ctorMatch;
         let ctorBody = '';
         let ctorParams = '';
+        let ctorTypedParams = '';
+        let baseArgs = null;
+        let hasCtor = false;
         while ((ctorMatch = ctorRegex2.exec(declarations)) !== null) {
-            const typedParams = ctorMatch[1];
+            if (depths[ctorMatch.index] !== 0) continue;
+            hasCtor = true;
+            ctorTypedParams = ctorMatch[1];
             const braceStart = ctorMatch.index + ctorMatch[0].length - 1;
             const braceEnd = findMatchingBrace(stripped, braceStart);
             if (braceEnd === -1) continue;
             ctorBody = stripped.substring(braceStart + 1, braceEnd);
-            ctorParams = typedParams.split(',')
-                .map(p => p.trim().replace(/^(?:int|double|string|bool|char)\s+/, '').trim())
+            ctorParams = ctorTypedParams.split(',')
+                .map(p => p.trim().split(/\s+/).at(-1))
                 .filter(p => p.length > 0)
                 .join(', ');
-            ctorBody = translateStatements(ctorBody, typedParams, new Map(), undefined, accessibleFields);
+            if (ctorMatch[2] !== undefined) {
+                baseArgs = translateStatements(ctorMatch[2], ctorTypedParams, new Map(), undefined, accessibleFields);
+            }
+            ctorBody = translateStatements(ctorBody, ctorTypedParams, new Map(), undefined, accessibleFields);
             ctorRegex2.lastIndex = braceEnd + 1;
         }
 
@@ -359,13 +618,42 @@ function createSimulator() {
         let cls = `class ${className}` + (baseClass ? ` extends ${baseClass}` : '') + ` {\n`;
 
         // Constructor
-        if (fields.length > 0 || ctorBody) {
+        if (fields.length > 0 || ctorBody || hasCtor) {
             cls += `  constructor(${ctorParams}) {\n`;
-            if (baseClass) cls += `    super();\n`;
-            fields.forEach(({ name, type }) => cls += `    this.${name} = ${defaultValue(type)};\n`);
+            if (baseClass) cls += `    super(${baseArgs ?? ''});\n`;
+            fields.forEach(({ name, type, initial }) => {
+                const initExpr = initial !== null && initial !== undefined
+                    ? translateStatements(initial, ctorTypedParams, new Map(), undefined, accessibleFields)
+                    : defaultValue(type);
+                cls += `    this.${name} = ${initExpr};\n`;
+            });
             if (ctorBody) cls += `    ${ctorBody}\n`;
             cls += `  }\n`;
         }
+
+        // Expression-bodied properties
+        exprProps.forEach(({ name, expr }) => {
+            const translated = translateStatements(expr, '', new Map(), undefined, accessibleFields);
+            cls += `  get ${name}() { return ${translated}; }\n`;
+        });
+
+        // Full properties (get / set)
+        fullProps.forEach(({ name, propBody }) => {
+            const propMasked = maskLiterals(propBody);
+            const accRe = /\b(get|set)\s*\{/g;
+            let am;
+            while ((am = accRe.exec(propMasked)) !== null) {
+                const bStart = am.index + am[0].length - 1;
+                const bEnd = findMatchingBrace(propBody, bStart);
+                if (bEnd === -1) break;
+                const inner = propBody.slice(bStart + 1, bEnd);
+                const translated = translateStatements(inner, am[1] === 'set' ? 'object value' : '', new Map(), undefined, accessibleFields);
+                cls += am[1] === 'get'
+                    ? `  get ${name}() {${translated}}\n`
+                    : `  set ${name}(value) {${translated}}\n`;
+                accRe.lastIndex = bEnd + 1;
+            }
+        });
 
         // Methods - add this. prefix for all accessible field references
         methods.forEach(meth => {
@@ -467,6 +755,189 @@ function createSimulator() {
         return { int: '0', double: '0', bool: 'false', char: '"\\0"' }[type] ?? 'null';
     }
 
+    function parseLiteralPrefix(code, start) {
+        const prefix3 = code.slice(start, start + 3);
+        const prefix2 = code.slice(start, start + 2);
+        if (prefix3 === '$@"' || prefix3 === '@$"') return { interpolated: true, verbatim: true, quoteStart: start + 2 };
+        if (prefix2 === '$"') return { interpolated: true, verbatim: false, quoteStart: start + 1 };
+        if (prefix2 === '@"') return { interpolated: false, verbatim: true, quoteStart: start + 1 };
+        if (code[start] === '"' || code[start] === "'") return { interpolated: false, verbatim: false, quoteStart: start };
+        return null;
+    }
+
+    function translateDictionaryInitializers(code) {
+        const dictInitRe = /\bnew\s+(?:System\.Collections\.Generic\.)?Dictionary\s*<\s*\w+\s*,\s*\w+\s*>\s*(?:\(\s*\)\s*)?\{/g;
+        let match;
+        let out = code;
+        while ((match = dictInitRe.exec(out)) !== null) {
+            const braceStart = match.index + match[0].length - 1;
+            const braceEnd = findMatchingBrace(out, braceStart);
+            if (braceEnd === -1) break;
+            const inner = out.slice(braceStart + 1, braceEnd);
+            const entries = [];
+            let depth = 0, partStart = 0;
+            for (let i = 0; i <= inner.length; i++) {
+                const ch = inner[i];
+                if (i === inner.length || (ch === ',' && depth === 0)) {
+                    const part = inner.slice(partStart, i).trim();
+                    if (part.startsWith('{') && part.endsWith('}')) {
+                        entries.push(`[${part.slice(1, -1).trim()}]`);
+                    } else if (part.startsWith('[')) {
+                        const eq = part.indexOf('=');
+                        const closeBracket = part.lastIndexOf(']', eq);
+                        if (eq > 0 && closeBracket > 0) {
+                            entries.push(`[${part.slice(1, closeBracket).trim()}, ${part.slice(eq + 1).trim()}]`);
+                        }
+                    }
+                    partStart = i + 1;
+                } else if ('([{'.includes(ch)) depth++;
+                else if (')]}'.includes(ch)) depth--;
+            }
+            const replacement = `__dict([${entries.join(', ')}])`;
+            out = out.slice(0, match.index) + replacement + out.slice(braceEnd + 1);
+            dictInitRe.lastIndex = match.index + replacement.length;
+        }
+        return out;
+    }
+
+    function translateListInitializers(code) {
+        const listInitRe = /\bnew\s+(?:System\.Collections\.Generic\.)?List\s*<\s*[^<>]+\s*>\s*(?:\(\s*\)\s*)?\{/g;
+        let match;
+        let out = code;
+        while ((match = listInitRe.exec(out)) !== null) {
+            const braceStart = match.index + match[0].length - 1;
+            const braceEnd = findMatchingBrace(out, braceStart);
+            if (braceEnd === -1) break;
+            const inner = translateListInitializers(out.slice(braceStart + 1, braceEnd));
+            const replacement = `__list([${inner}])`;
+            out = out.slice(0, match.index) + replacement + out.slice(braceEnd + 1);
+            listInitRe.lastIndex = match.index + replacement.length;
+        }
+        return out;
+    }
+
+    function translateArrayAllocations(code) {
+        const allocRe = /\bnew\s+(int|double|float|long|decimal|short|byte|string|bool|char|[A-Z]\w*)\s*\[/g;
+        let match;
+        let out = code;
+        while ((match = allocRe.exec(out)) !== null) {
+            const bracketStart = match.index + match[0].length - 1;
+            let depth = 0, bracketEnd = -1;
+            for (let i = bracketStart; i < out.length; i++) {
+                if (out[i] === '[') depth++;
+                else if (out[i] === ']' && --depth === 0) { bracketEnd = i; break; }
+            }
+            if (bracketEnd === -1) break;
+            const lenExpr = out.slice(bracketStart + 1, bracketEnd).trim();
+            if (!lenExpr) continue; // skip new int[] { ... } handled elsewhere
+            const baseType = match[1].replace(/^(?:float|decimal)$/, 'double').replace(/^(?:long|short|byte)$/, 'int');
+            const replacement = `__array(new Array(${lenExpr}).fill(${defaultValue(baseType)}))`;
+            out = out.slice(0, match.index) + replacement + out.slice(bracketEnd + 1);
+            allocRe.lastIndex = match.index + replacement.length;
+        }
+        return out;
+    }
+
+    function translateTryParse(code) {
+        const re = /\b(int|double)\s*\.\s*TryParse\s*\(/g;
+        let match;
+        let out = code;
+        while ((match = re.exec(out)) !== null) {
+            const parenStart = match.index + match[0].length - 1;
+            const parenEnd = matchingParenthesis(out, parenStart);
+            if (parenEnd === -1) break;
+            const argsStr = out.slice(parenStart + 1, parenEnd);
+            let depth = 0, comma = -1;
+            for (let i = 0; i < argsStr.length; i++) {
+                if ('([{'.includes(argsStr[i])) depth++;
+                else if (')]}'.includes(argsStr[i])) depth--;
+                else if (argsStr[i] === ',' && depth === 0) { comma = i; break; }
+            }
+            if (comma === -1) continue;
+            const textExpr = argsStr.slice(0, comma).trim();
+            const outClause = argsStr.slice(comma + 1).trim();
+            const inlineDecl = outClause.match(/^out\s+(?:int|double|float|long|decimal|var)\s+(\w+)$/);
+            const plainOut = outClause.match(/^out\s+(\w+)$/);
+            const targetVar = inlineDecl?.[1] ?? plainOut?.[1];
+            if (!targetVar) continue;
+            const helper = match[1] === 'int' ? '__tryParseInt' : '__tryParseDouble';
+            const expr = `((__r)=>(__r.ok?((${targetVar}=__r.value),true):((${targetVar}=0),false)))(${helper}(${textExpr}))`;
+            let prefix = '';
+            let insertAt = match.index;
+            if (inlineDecl) {
+                const before = out.slice(0, match.index);
+                const boundary = Math.max(before.lastIndexOf(';'), before.lastIndexOf('{'), before.lastIndexOf('}')) + 1;
+                const indentWs = before.slice(boundary).match(/^\s*/)[0];
+                insertAt = boundary + indentWs.length;
+                prefix = `let ${targetVar} = 0; `;
+            }
+            out = out.slice(0, insertAt) + prefix + out.slice(insertAt, match.index) + expr + out.slice(parenEnd + 1);
+            re.lastIndex = match.index + prefix.length + expr.length;
+        }
+        return out;
+    }
+
+    function translateCasts(code) {
+        const castRe = /\(\s*(int|long|short|byte|double|float|decimal)\s*\)\s*/g;
+        let match;
+        let out = code;
+        while ((match = castRe.exec(out)) !== null) {
+            const prev = out.slice(0, match.index).replace(/\s+$/, '').slice(-1);
+            if (prev && /[\w$.)\]]/.test(prev)) continue;
+            const afterIdx = match.index + match[0].length;
+            let endIdx = -1;
+            if (out[afterIdx] === '(') {
+                endIdx = matchingParenthesis(out, afterIdx);
+                if (endIdx !== -1) endIdx++;
+            } else {
+                const atomMatch = out.slice(afterIdx).match(/^[+-]?\s*(?:\uE000\d+\uE001|\d+(?:\.\d+)?|[A-Za-z_]\w*(?:\s*\([^()]*\)|\[[^[\]]*\]|\.[A-Za-z_]\w*(?:\s*\([^()]*\))?)*)/);
+                if (atomMatch) endIdx = afterIdx + atomMatch[0].length;
+            }
+            if (endIdx <= afterIdx) continue;
+            const operand = out.slice(afterIdx, endIdx).trim();
+            const fnName = ['int', 'long', 'short', 'byte'].includes(match[1]) ? 'Math.trunc' : 'Number';
+            const replacement = `${fnName}(${operand})`;
+            out = out.slice(0, match.index) + replacement + out.slice(endIdx);
+            castRe.lastIndex = match.index + replacement.length;
+        }
+        return out;
+    }
+
+    function translateToStringCalls(code) {
+        const toStrRe = /\.ToString\s*\(/g;
+        let match;
+        let out = code;
+        while ((match = toStrRe.exec(out)) !== null) {
+            const parenStart = match.index + match[0].length - 1;
+            const parenEnd = matchingParenthesis(out, parenStart);
+            if (parenEnd === -1) break;
+            const fmtArg = out.slice(parenStart + 1, parenEnd).trim();
+            let cursor = match.index - 1;
+            while (cursor >= 0) {
+                const ch = out[cursor];
+                if (ch === ')') {
+                    let d = 1; cursor--;
+                    while (cursor >= 0 && d > 0) { if (out[cursor] === ')') d++; else if (out[cursor] === '(') d--; cursor--; }
+                    if (cursor < 0 || !/[\w$.]/.test(out[cursor])) break;
+                } else if (ch === ']') {
+                    let d = 1; cursor--;
+                    while (cursor >= 0 && d > 0) { if (out[cursor] === ']') d++; else if (out[cursor] === '[') d--; cursor--; }
+                } else if (/[\w$.\uE000\uE001]/.test(ch)) {
+                    cursor--;
+                } else {
+                    break;
+                }
+            }
+            const recvStart = cursor + 1;
+            const receiver = out.slice(recvStart, match.index).trim();
+            if (!receiver) continue;
+            const replacement = `__toString(${receiver}${fmtArg ? ', ' + fmtArg : ''})`;
+            out = out.slice(0, recvStart) + replacement + out.slice(parenEnd + 1);
+            toStrRe.lastIndex = recvStart + replacement.length;
+        }
+        return out;
+    }
+
     function translateStatements(code, parameters = '', inheritedTypes = new Map(), overloads, fields = []) {
         const literals = [];
         let js = '';
@@ -477,94 +948,123 @@ function createSimulator() {
             literals.push(code.slice(i, end));
             i = end;
         }
+        js = js.replace(/\b(\d+(?:\.\d+)?)[fFdDmMlLuU]+\b/g, '$1');
+        const normalizeNumType = t => (['float', 'decimal', 'double'].includes(t) ? 'double' : ['int', 'long', 'short', 'byte'].includes(t) ? 'int' : t);
         const types = new Map(inheritedTypes);
-        for (const [, type, array, name, initial] of `${parameters};${js}`.matchAll(/\b(int|double|string|bool|char|var|float)(\s*\[\s*\])?\s+([A-Za-z_]\w*)(?:\s*=\s*([^;\n]+))?/g)) {
-            types.set(name, type === 'var' ? arithmeticType(initial?.trim() ?? '', types) : type + (array ? '[]' : ''));
+        for (const [, rawType, array, name, initial, multiNames] of `${parameters};${js}`.matchAll(/\b(int|double|float|long|decimal|short|byte|string|bool|char|object|var)\??(\s*\[\s*\])?\s+([A-Za-z_]\w*)(?:\s*=\s*([^;\n]+)|((?:\s*,\s*[A-Za-z_]\w*)+)\s*;)?/g)) {
+            const base = normalizeNumType(rawType);
+            types.set(name, rawType === 'var' ? arithmeticType(initial?.trim() ?? '', types) : base + (array ? '[]' : ''));
             const literal = initial?.trim().match(/^\uE000(\d+)\uE001$/);
             const isText = literal && !literals[literal[1]].startsWith("'");
-            if (literal && (array || (isText && !['string', 'var'].includes(type)))) {
-                throw new Error('类型不匹配：不能把文本赋给 ' + type + (array ? '[]' : '') + ' 变量 ' + name);
+            if (literal && (array || (isText && !['string', 'var', 'object'].includes(rawType)))) {
+                throw new Error('类型不匹配：不能把文本赋给 ' + rawType + (array ? '[]' : '') + ' 变量 ' + name);
             }
-            for (const [, next] of (initial ?? '').matchAll(/,\s*([A-Za-z_]\w*)\s*=/g)) types.set(next, type);
+            for (const [, next] of (initial ?? '').matchAll(/,\s*([A-Za-z_]\w*)\s*=/g)) types.set(next, base);
+            for (const [, next] of (multiNames ?? '').matchAll(/,\s*([A-Za-z_]\w*)/g)) types.set(next, base);
+        }
+        for (const [, loopVar] of js.matchAll(/\bforeach\s*\(\s*(?:var|int|double|float|long|decimal|short|byte|string|bool|char|object|KeyValuePair\s*<[^<>]+>|[A-Z]\w*)\??\s+(\w+)\s+in\b/g)) {
+            if (!types.has(loopVar)) types.set(loopVar, 'var');
         }
         for (const condition of js.matchAll(/\b(?:if|while)\s*\(\s*([^()]+)\s*\)/g)) {
             if (arithmeticType(condition[1], types)) throw new Error('条件表达式必须是 bool 值');
         }
         js = resolveOverloads(js, types, literals, overloads);
 
-        // const int X = val; → const X = val;
-        js = js.replace(/\bconst\s+(?:int|double|string|bool|char)\s+(\w+)\s*=/g, 'const $1 =');
+        // const declarations
+        js = js.replace(/\bconst\s+(?:int|double|float|long|decimal|short|byte|string|bool|char)\s+(\w+)\s*=/g, 'const $1 =');
 
-        // Variable declarations
-        js = js.replace(/\b(int|double|string|bool|char)\s+(\w+)\s*=/g, 'let $2 =');
-        js = js.replace(/\b(int|double|string|bool|char)\s+(\w+)\s*;/g, 'let $2;');
+        // Array declaration with initializer (including custom/interface types): T[] x = { ... }; → let x = __array([...]);
+        js = js.replace(/\b(?:int|double|float|long|decimal|short|byte|string|bool|char|object|[A-Z]\w*)\s*\[\s*\]\s+(\w+)\s*=\s*\{([^{}]*)\}/g, 'let $1 = __array([$2])');
+        // Explicit and inferred array creation with the same initializer syntax.
+        js = js.replace(/\bnew\s*(?:(?:int|double|float|long|decimal|short|byte|string|bool|char|object|[A-Z]\w*)\s*)?\[\s*\]\s*\{([^{}]*)\}/g, '__array([$1])');
+        // Array declaration other: int[] x = expr; or Student[] x = expr;
+        js = js.replace(/\b(?:int|double|float|long|decimal|short|byte|string|bool|char|object|[A-Z]\w*)\s*\[\s*\]\s+(\w+)\s*=/g, 'let $1 =');
+        js = js.replace(/\b(?:int|double|float|long|decimal|short|byte|string|bool|char|object|[A-Z]\w*)\s*\[\s*\]\s+(\w+)\s*;/g, 'let $1;');
+
+        // Generic List<T> and Dictionary<K, V>
+        const listType = '(?:System\\.Collections\\.Generic\\.)?List\\s*<\\s*[^<>]+\\s*>';
+        const dictType = '(?:System\\.Collections\\.Generic\\.)?Dictionary\\s*<\\s*[^<>]+\\s*>';
+        js = translateDictionaryInitializers(js);
+        js = translateListInitializers(js);
+        js = js.replace(new RegExp(listType + '\\s+(\\w+)\\s*=', 'g'), 'let $1 =');
+        js = js.replace(new RegExp(listType + '\\s+(\\w+)\\s*;', 'g'), 'let $1;');
+        js = js.replace(new RegExp('\\bnew\\s+' + listType + '\\s*\\(\\s*\\)', 'g'), '__list()');
+        js = js.replace(new RegExp(dictType + '\\s+(\\w+)\\s*=', 'g'), 'let $1 =');
+        js = js.replace(new RegExp(dictType + '\\s+(\\w+)\\s*;', 'g'), 'let $1;');
+        js = js.replace(new RegExp('\\bnew\\s+' + dictType + '\\s*\\(\\s*\\)', 'g'), '__dict()');
+
+        // Convert.To* and int/double.TryParse
+        js = js.replace(/\bConvert\s*\.\s*(ToInt32|ToDouble|ToString|ToBoolean)\s*\(/g, '__convert.$1(');
+        js = translateTryParse(js);
+
+        // Primitive & multi-variable declarations: int a = 1, b = 2; or int a, b; or string? s = null;
+        js = js.replace(/\b(?:int|double|float|long|decimal|short|byte|string|bool|char|object)(?:\s*\?)?\s+([A-Za-z_]\w*\s*=\s*[^;]+|[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*;/g, 'let $1;');
 
         // Custom type variable declarations
-        js = js.replace(/\b[A-Z]\w*\s+(\w+)\s*=/g, 'let $1 =');
-        js = js.replace(/\b([A-Z]\w*)\s+(\w+)\s*;(?!\s*[=:])/g, 'let $2;');
-        // Custom type array declaration: Student[] students = ... → let students = ...
-        js = js.replace(/\b([A-Z]\w*)\[\]\s+(\w+)\s*=/g, 'let $2 =');
-        // Custom type assignment from array index: Student best = students[0]; → let best = students[0];
-        js = js.replace(/\b([A-Z]\w*)\s+(\w+)\s*=\s*(\w+)\s*\[/g, 'let $2 = $3[');
-
-        // Array declaration with initializer: int[] x = { ... }; → let x = [...];
-        js = js.replace(/\b(?:int|double|string|bool|char)\s*\[\s*\]\s+(\w+)\s*=\s*\{([^{}]*)\}/g, 'let $1 = __array([$2])');
-        // Explicit and inferred array creation with the same initializer syntax.
-        js = js.replace(/\bnew\s*(?:(?:int|double|string|bool|char)\s*)?\[\s*\]\s*\{([^{}]*)\}/g, '__array([$1])');
-        // Array declaration other: int[] x = expr; → let x = expr;
-        js = js.replace(/\b(?:int|double|string|bool|char)\s*\[\s*\]\s+(\w+)\s*=/g, 'let $1 =');
-        const listType = '(?:System\\.Collections\\.Generic\\.)?List\\s*<\\s*\\w+\\s*>';
-        const lists = new Set();
-        for (const [, name] of `${parameters};${js}`.matchAll(new RegExp(listType + '\\s+(\\w+)', 'g'))) lists.add(name);
-        for (const [, name] of js.matchAll(new RegExp('\\bvar\\s+(\\w+)\\s*=\\s*new\\s+' + listType, 'g'))) lists.add(name);
-        js = js.replace(new RegExp(listType + '\\s+(\\w+)\\s*=', 'g'), 'let $1 =');
-        js = js.replace(new RegExp('\\bnew\\s+' + listType + '\\s*(?:\\(\\s*\\))?\\s*\\{', 'g'), '[');
-        js = js.replace(new RegExp('\\bnew\\s+' + listType + '\\s*\\(\\s*\\)', 'g'), '[]');
+        js = js.replace(/\b[A-Z]\w*\??\s+(\w+)\s*=/g, 'let $1 =');
+        js = js.replace(/\b([A-Z]\w*)\??\s+(\w+)\s*;(?!\s*[=:])/g, 'let $2;');
         // Array initializer closing } → ] (find balanced)
         js = convertArrayInitClosing(js);
-        // new int[n] / new Student[n] → new Array(n)
-        js = js.replace(/\bnew\s+(int|double|string|bool|char|[A-Z]\w*)\[\s*(\w+)\s*\]/g, (_, type, length) => {
-            return `__array(new Array(${length}).fill(${defaultValue(type)}))`;
-        });
+        // new T[expr]
+        js = translateArrayAllocations(js);
 
-        // foreach → for...of (支持基本类型和自定义类型)
-        js = js.replace(/\bforeach\s*\(\s*(?:int|double|string|bool|char|[A-Z]\w*)\s+(\w+)\s+in\s+(\w+)\s*\)/g,
+        // foreach → for...of
+        js = js.replace(/\bforeach\s*\(\s*(?:var|int|double|float|long|decimal|short|byte|string|bool|char|object|KeyValuePair\s*<[^<>]+>|[A-Z]\w*)\??\s+(\w+)\s+in\s+([^)]+)\)/g,
             'for (const $1 of $2)');
 
-        // nums.Add(x) → nums.push(x)
-        js = js.replace(/(\w+)\.Add\s*\(/g, (match, name) => lists.has(name) ? name + '.push(' : match);
-        // nums.Count → nums.length
-        js = js.replace(/(\w+)\.Count\b/g, (match, name) => lists.has(name) ? name + '.length' : match);
+        // Array static helpers
+        js = js.replace(/\bArray\s*\.\s*Sort\s*\(/g, '__sort(');
+        js = js.replace(/\bArray\s*\.\s*Reverse\s*\(/g, '__reverse(');
+        js = js.replace(/\bArray\s*\.\s*IndexOf\s*\(\s*([^,]+)\s*,/g, '($1).indexOf(');
 
-        // String methods
+        // String & Math methods
         js = js.replace(/\.ToUpper\(\)/g, '.toUpperCase()');
         js = js.replace(/\.ToLower\(\)/g, '.toLowerCase()');
+        js = js.replace(/\.Trim\(\)/g, '.trim()');
+        js = js.replace(/\.TrimStart\(\)/g, '.trimStart()');
+        js = js.replace(/\.TrimEnd\(\)/g, '.trimEnd()');
+        js = js.replace(/\.PadLeft\s*\(/g, '.padStart(');
+        js = js.replace(/\.PadRight\s*\(/g, '.padEnd(');
+        js = js.replace(/\.StartsWith\s*\(/g, '.startsWith(');
+        js = js.replace(/\.EndsWith\s*\(/g, '.endsWith(');
+        js = js.replace(/\.IndexOf\s*\(/g, '.indexOf(');
+        js = js.replace(/\.LastIndexOf\s*\(/g, '.lastIndexOf(');
         js = js.replace(/\.Contains\(/g, '.includes(');
-        js = js.replace(/([A-Za-z_]\w*|\uE000\d+\uE001)((?:\.(?:toUpperCase|toLowerCase)\(\))*)\.Replace\s*\(\s*([^,()]+),\s*([^()]+)\)/g, '__replace($1$2, $3, $4)');
+        js = js.replace(/([A-Za-z_]\w*|\uE000\d+\uE001)((?:\.(?:toUpperCase|toLowerCase|trim)\(\))*)\.Replace\s*\(\s*([^,()]+),\s*([^()]+)\)/g, '__replace($1$2, $3, $4)');
         js = js.replace(/\.Replace\(/g, '.replaceAll(');
         js = js.replace(/(?<![.\w$])(\w+|\uE000\d+\uE001)\.Substring\s*\(/g, '__substring($1, ');
         js = js.replace(/\.Length\b/g, '.length');
         js = js.replace(/\.Split\s*\(/g, '.split(');
         js = js.replace(/\bstring\.Join\s*\(/g, '__join(');
+        js = js.replace(/\bstring\s*\.\s*IsNullOrEmpty\s*\(([^)]*)\)/g, '(!$1)');
+        js = js.replace(/\bstring\s*\.\s*IsNullOrWhiteSpace\s*\(([^)]*)\)/g, '(!($1 || "").trim())');
+        js = js.replace(/\bMath\s*\.\s*(Max|Min|Abs|Round|Floor|Ceiling|Pow|Sqrt)\s*\(/g,
+            (_, fn) => 'Math.' + (fn === 'Ceiling' ? 'ceil' : fn.toLowerCase()) + '(');
 
         js = js.replace(/\bint\.Parse\s*\(/g, '__parseInt(');
         js = js.replace(/\bdouble\.Parse\s*\(/g, '__parseDouble(');
 
-        // .ToString() → .toString()
-        js = js.replace(/\.ToString\(\)/g, '.toString()');
+        // .ToString(...) → __toString(...)
+        js = translateToStringCalls(js);
 
         js = js.replace(/\bConsole\s*\.\s*(WriteLine|Write|ReadLine)\s*(?=\()/g, (_, method) => ({
             WriteLine: '__out', Write: '__outNoNl', ReadLine: '__readline'
         })[method]);
 
-        // virtual/override 关键字：模拟器用 JS 原生方法分派，直接去掉这两个修饰符
-        js = js.replace(/\bvirtual\s+/g, '');
-        js = js.replace(/\boverride\s+/g, '');
+        // throw new SomeException(msg) → throw Object.assign(new Error(msg), { __csType: 'SomeException' })
+        js = js.replace(/\bthrow\s+new\s+([A-Z]\w*Exception)\s*\(([^)]*)\)/g,
+            (_, excType, msg) => `throw Object.assign(new Error(${msg}), { __csType: ${JSON.stringify(excType)} })`);
 
+        // Multi-catch / typed catch support
+        js = translateCatchBlocks(js);
+
+        // virtual/override/abstract/sealed 关键字
+        js = js.replace(/\b(?:virtual|override|abstract|sealed)\s+/g, '');
+
+        js = translateCasts(js);
         js = translateDivision(js, types);
 
         // Object initializer: new Student { Name = "x", Score = 85 }
-        // → (() => { const __o = new Student(); __o.Name = "x"; __o.Score = 85; return __o; })()
         js = js.replace(/new\s+([A-Z]\w*)\s*\{([^{}]*?)\}/g, (match, cls, props) => {
             const assigns = props.split(',').map(a => a.trim()).filter(a => a.length > 0);
             const stmts = assigns.map(a => {
@@ -586,23 +1086,97 @@ function createSimulator() {
 
         return js.replace(/\uE000(\d+)\uE001/g, (_, index) => {
             const literal = literals[index];
-            return literal.startsWith('$"') ? translateInterpolation(literal, types, overloads, unshadowedFields) : literal;
+            const info = parseLiteralPrefix(literal, 0);
+            if (info?.interpolated) return translateInterpolation(literal, types, overloads, unshadowedFields);
+            if (info?.verbatim) return JSON.stringify(literal.slice(2, -1).replace(/""/g, '"'));
+            return literal;
         });
     }
 
+    function translateCatchBlocks(code) {
+        let out = '';
+        let pos = 0;
+        while (pos < code.length) {
+            const slice = code.slice(pos);
+            const match = /\btry\s*\{/.exec(slice);
+            if (!match) {
+                out += slice;
+                break;
+            }
+            const tryStart = pos + match.index;
+            const tryBrace = tryStart + match[0].length - 1;
+            const tryEnd = findMatchingBrace(code, tryBrace);
+            if (tryEnd === -1) {
+                out += slice;
+                break;
+            }
+            out += code.slice(pos, tryBrace + 1) + translateCatchBlocks(code.slice(tryBrace + 1, tryEnd)) + '}';
+            let cursor = tryEnd + 1;
+            const catches = [];
+            while (true) {
+                const ws = code.slice(cursor).match(/^\s*/)[0].length;
+                if (!code.startsWith('catch', cursor + ws) || /\w/.test(code[cursor + ws + 5] || '')) break;
+                let scan = cursor + ws + 5;
+                scan += code.slice(scan).match(/^\s*/)[0].length;
+                let header = null;
+                if (code[scan] === '(') {
+                    const parenEnd = matchingParenthesis(code, scan);
+                    if (parenEnd === -1) break;
+                    header = code.slice(scan + 1, parenEnd).trim();
+                    scan = parenEnd + 1;
+                    scan += code.slice(scan).match(/^\s*/)[0].length;
+                }
+                if (code[scan] !== '{') break;
+                const catchEnd = findMatchingBrace(code, scan);
+                if (catchEnd === -1) break;
+                const body = translateCatchBlocks(code.slice(scan + 1, catchEnd));
+                catches.push({ header, body });
+                cursor = catchEnd + 1;
+            }
+            if (catches.length === 1 && catches[0].header === null) {
+                out += ' catch {' + catches[0].body + '}';
+            } else if (catches.length > 0) {
+                const branches = [];
+                let hasCatchAll = false;
+                for (let i = 0; i < catches.length; i++) {
+                    const { header, body } = catches[i];
+                    const parts = header ? header.split(/\s+/).filter(Boolean) : [];
+                    const typeName = parts[0] || 'Exception';
+                    const varName = parts[1] || '';
+                    const patchedBody = varName
+                        ? ` const ${varName} = __csErr;` + body.replace(new RegExp('\\b' + varName + '\\.Message\\b', 'g'), varName + '.message')
+                        : body;
+                    if (!header || typeName === 'Exception') {
+                        hasCatchAll = true;
+                        branches.push((i === 0 ? '' : ' else ') + '{' + patchedBody + '}');
+                        break;
+                    }
+                    branches.push((i === 0 ? 'if' : ' else if') + ` (__matchErr(__csErr, ${JSON.stringify(typeName)})) {` + patchedBody + '}');
+                }
+                if (!hasCatchAll) branches.push(' else { throw __csErr; }');
+                out += ' catch (__csErr) {' + branches.join('') + ' }';
+            }
+            pos = cursor;
+        }
+        return out;
+    }
+
     const number = '(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
-    const atom = '(?:' + number + '|[A-Za-z_]\\w*(?:\\[\\s*\\w+\\s*\\])?|\\uE010\\d+\\uE011)';
+    const castAtom = '(?:Math\\.trunc|Number)\\s*\\(\\s*(?:' + number + '|[A-Za-z_]\\w*(?:\\[\\s*\\w+\\s*\\])?|\\uE010\\d+\\uE011)\\s*\\)';
+    const atom = '(?:' + castAtom + '|' + number + '|[A-Za-z_]\\w*(?:\\[\\s*\\w+\\s*\\])?|\\uE010\\d+\\uE011)';
     const signedAtom = '[+-]?\\s*' + atom;
     const arithmetic = signedAtom + '(?:\\s*[+*/%\\-]\\s*' + signedAtom + ')*';
 
     function numericType(operand, types) {
         const value = operand.trim().replace(/^[+-]\s*/, '');
+        if (/^Math\.trunc\s*\(/.test(value)) return 'int';
+        if (/^Number\s*\(/.test(value)) return 'double';
         if (/^\d+$/.test(value)) return 'int';
         if (new RegExp('^' + number + '$').test(value)) return 'double';
         const item = value.match(/^(\w+)\s*\[/);
-        if (item) return types.get(item[1])?.match(/^(int|double|float)\[\]$/)?.[1];
+        if (item) return types.get(item[1])?.match(/^(int|double|float|long|decimal|short|byte)\[\]$/)?.[1];
         const type = types.get(value);
-        return ['int', 'float', 'double'].includes(type) ? type : undefined;
+        return ['int', 'float', 'double', 'long', 'decimal', 'short', 'byte'].includes(type) ? type : undefined;
     }
 
     function arithmeticType(expression, types) {
@@ -730,13 +1304,22 @@ function createSimulator() {
     }
 
     function literalEnd(code, start) {
-        const interpolated = code[start] === '$' && code[start + 1] === '"';
-        const quoteStart = start + Number(interpolated);
+        const info = parseLiteralPrefix(code, start);
+        if (!info) return start;
+        const { interpolated, verbatim, quoteStart } = info;
         const quote = code[quoteStart];
-        if (quote !== '"' && quote !== "'") return start;
         for (let i = quoteStart + 1; i < code.length; i++) {
-            if (code[i] === '\\') { i++; continue; }
-            if (code[i] === quote) return i + 1;
+            if (verbatim) {
+                if (code[i] === '"') {
+                    if (code[i + 1] === '"') { i++; continue; }
+                    return i + 1;
+                }
+            } else if (code[i] === '\\') {
+                i++;
+                continue;
+            } else if (code[i] === quote) {
+                return i + 1;
+            }
             if (interpolated && code[i] === '{') {
                 if (code[i + 1] === '{') { i++; continue; }
                 const end = findMatchingBrace(code, i);
@@ -748,13 +1331,19 @@ function createSimulator() {
     }
 
     function translateInterpolation(literal, types, overloads, fields) {
-        const text = literal.slice(2, -1);
+        const info = parseLiteralPrefix(literal, 0);
+        const start = info ? info.quoteStart + 1 : 2;
+        const verbatim = Boolean(info?.verbatim);
+        const text = literal.slice(start, -1);
         let result = '';
         for (let i = 0; i < text.length; i++) {
             const char = text[i];
             const next = text[i + 1];
-            if (char === '\\') {
+            if (!verbatim && char === '\\') {
                 result += char + next;
+                i++;
+            } else if (verbatim && char === '"' && next === '"') {
+                result += '\\"';
                 i++;
             } else if ((char === '{' || char === '}') && next === char) {
                 result += char === '{' && text[i - 1] === '$' ? '\\{' : char;
@@ -765,6 +1354,10 @@ function createSimulator() {
                 const expression = translateStatements(text.slice(i + 1, end), '', types, overloads, fields);
                 result += '${__format(' + expression + ')}';
                 i = end;
+            } else if (verbatim && char === '\\') {
+                result += '\\\\';
+            } else if (verbatim && char === '"') {
+                result += '\\"';
             } else {
                 result += char === '`' ? '\\`' : char;
             }
