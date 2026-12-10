@@ -7,6 +7,7 @@
 
     function attachCaret(editor) {
         const gutter = editor.parentElement.querySelector('.editor-gutter');
+        const activeLine = editor.parentElement.querySelector('.editor-active-line');
         const mirror = document.createElement('div');
         mirror.className = 'code-caret-mirror';
         mirror.setAttribute('aria-hidden', 'true');
@@ -137,6 +138,33 @@
             }
             drawLineNumbers(origin, style);
 
+            if (activeLine) {
+                if (document.activeElement === editor && selectionStart === selectionEnd && !composing) {
+                    const rowHeight = parseFloat(style.lineHeight) || 22;
+                    const curBounds = boundsAt(selectionStart);
+                    let lineTop;
+                    if (curBounds.height > 0) {
+                        lineTop = curBounds.top - origin.top - editor.scrollTop + editor.clientTop - (rowHeight - curBounds.height) / 2;
+                    } else {
+                        let lineIdx = 0;
+                        for (let i = 0; i < lineStarts.length; i++) {
+                            if (lineStarts[i] <= selectionStart) lineIdx = i;
+                            else break;
+                        }
+                        lineTop = lineMetrics(lineIdx, origin, style).top - origin.top - editor.scrollTop + editor.clientTop;
+                    }
+                    if (Number.isFinite(lineTop) && lineTop + rowHeight >= 0 && lineTop <= clientHeight) {
+                        activeLine.style.height = rowHeight + 'px';
+                        activeLine.style.transform = `translateY(${lineTop}px)`;
+                        activeLine.hidden = false;
+                    } else {
+                        activeLine.hidden = true;
+                    }
+                } else {
+                    activeLine.hidden = true;
+                }
+            }
+
             if (document.activeElement !== editor || !document.hasFocus() || composing
                 || selectionStart !== selectionEnd || !finePointer.matches || forcedColors.matches) {
                 hideCaret();
@@ -200,10 +228,16 @@
             refreshCaret();
         });
         window.addEventListener('focus', refreshCaret);
-        window.addEventListener('blur', hideCaret);
+        window.addEventListener('blur', () => {
+            hideCaret();
+            if (activeLine) activeLine.hidden = true;
+        });
         finePointer.addEventListener('change', refreshCaret);
         forcedColors.addEventListener('change', refreshCaret);
-        new ResizeObserver(refreshCaret).observe(editor);
+        new ResizeObserver(() => {
+            if (document.documentElement.classList.contains('is-rail-animating')) return;
+            refreshCaret();
+        }).observe(editor);
         refreshCaret();
     }
 

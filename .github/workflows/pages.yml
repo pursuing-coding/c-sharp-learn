@@ -37,7 +37,7 @@ jobs:
         run: |
           rm -rf _site
           mkdir -p _site
-          cp index.html .nojekyll _site/
+          cp index.html favicon.svg .nojekyll _site/
           cp -R styles js _site/
 
       - name: Upload GitHub Pages artifact

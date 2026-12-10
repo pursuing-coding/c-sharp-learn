@@ -4,18 +4,149 @@
     const knownIds = new Set(allLessons.map(item => item.id));
     const finalLessonId = 'c13l3';
     const firstLocalIndex = allLessons.findIndex(item => item.id === 'c8l1');
+    const appShell = document.querySelector('.app-shell');
+    const workspace = document.querySelector('.workspace');
     const sidebar = $('sidebar');
     const sidebarScrim = $('sidebarScrim');
     const sidebarBody = $('sidebarBody');
     const catalogButton = $('btnCatalog');
+    const railToggle = $('railToggle');
+    const backHall = $('backHall');
+    const btnCheatsheet = $('btnCheatsheet');
+    const cheatsheetModal = $('cheatsheetModal');
+    const btnCloseCheatsheet = $('btnCloseCheatsheet');
+    const cheatsheetGrid = $('cheatsheetGrid');
+    const resetModal = $('resetModal');
+    const btnCloseReset = $('btnCloseReset');
+    const btnCancelReset = $('btnCancelReset');
+    const btnConfirmReset = $('btnConfirmReset');
     const tutorial = $('tutorial');
+    const lessonThink = $('lessonThink');
     const answerPanel = $('answerPanel');
     const answerButton = $('btnAnswer');
+    const btnCopyRawAnswer = $('btnCopyRawAnswer');
     const dialog = $('focusModal');
     const toast = $('toast');
     const projectBridge = $('projectBridge');
     const hintPanel = $('hintPanel');
     const hintButton = $('btnHint');
+
+    const CS_CHEATSHEET = [
+        {
+            title: '变量、常量与字符串插值',
+            code: [
+                'int age = 18;',
+                'double rate = 3.14;',
+                'decimal price = 19.99m;',
+                'const int MaxRetry = 3;',
+                'var name = "小明";',
+                'Console.WriteLine($"{name}：{price:F2} 元");'
+            ].join('\n')
+        },
+        {
+            title: '类型转换与安全解析',
+            code: [
+                'double d = 10;              // 隐式转换',
+                'int n = (int)3.9;           // 3（截断小数）',
+                'int a = int.Parse("42");    // 非数字抛异常',
+                'if (int.TryParse(s, out int v))',
+                '    Console.WriteLine(v);',
+                'string txt = a.ToString();'
+            ].join('\n')
+        },
+        {
+            title: '条件分支与循环',
+            code: [
+                'string tag = n % 2 == 0 ? "偶" : "奇";',
+                'switch (op) {',
+                '    case "+": return a + b;',
+                '    default:  return 0;',
+                '}',
+                'for (int i = 0; i < 5; i++) { ... }',
+                'foreach (int x in nums) { ... }'
+            ].join('\n')
+        },
+        {
+            title: '数组与字符串常用方法',
+            code: [
+                'int[] nums = { 10, 20, 30 };',
+                'int len = nums.Length;',
+                'string s = " a,b,c ".Trim().ToUpper();',
+                'string[] parts = s.Split(\',\');',
+                'string joined = string.Join("-", parts);',
+                'bool has = s.Contains("A");'
+            ].join('\n')
+        },
+        {
+            title: '方法、重载与递归',
+            code: [
+                'static int Add(int a, int b) => a + b;',
+                'static double Add(double a, double b)',
+                '    => a + b;',
+                '',
+                'static int Fact(int n)',
+                '    => n <= 1 ? 1 : n * Fact(n - 1);'
+            ].join('\n')
+        },
+        {
+            title: '类、构造函数与属性封装',
+            code: [
+                'class Account {',
+                '    public string Owner { get; }',
+                '    public int Balance { get; private set; }',
+                '    public Account(string o, int b) {',
+                '        Owner = o; Balance = b;',
+                '    }',
+                '}'
+            ].join('\n')
+        },
+        {
+            title: '继承、多态、接口与枚举',
+            code: [
+                'interface IPlayable { void Play(); }',
+                'abstract class Shape {',
+                '    public abstract double Area();',
+                '}',
+                'class Dog : Animal {',
+                '    public override void Speak() { ... }',
+                '}',
+                'enum Status { Pending, Paid, Shipped }'
+            ].join('\n')
+        },
+        {
+            title: 'List 与 Dictionary 集合',
+            code: [
+                'var list = new List<int> { 3, 1, 2 };',
+                'list.Add(4); list.Sort(); // 数量 .Count',
+                'var map = new Dictionary<string, int>();',
+                'map["ok"] = 1;',
+                'if (map.TryGetValue("ok", out int v))',
+                '    Console.WriteLine(v);'
+            ].join('\n')
+        },
+        {
+            title: '异常处理与空值安全',
+            code: [
+                'string? name = null;',
+                'string safe = name ?? "匿名";',
+                'try { int x = 100 / int.Parse(s); }',
+                'catch (FormatException) { ... }',
+                'catch (DivideByZeroException) { ... }',
+                'finally { /* 必定执行收尾 */ }'
+            ].join('\n')
+        },
+        {
+            title: '现代 .NET 语法预览',
+            code: [
+                'string txt = op switch {',
+                '    "+" => "加",',
+                '    _   => "其他"',
+                '};',
+                'record Student(string Name, int Score);',
+                '// LINQ: nums.Where(x => x > 0).Sum()'
+            ].join('\n')
+        }
+    ];
 
     const checkIconSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
     const lockIconSvg = '<span class="lesson-lock" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>';
@@ -68,7 +199,126 @@
         document.documentElement.dataset.theme = value;
         $('btnTheme').setAttribute('aria-pressed', String(value === 'dark'));
         const meta = $('themeColor');
-        if (meta) meta.content = value === 'dark' ? '#111317' : '#ffffff';
+        if (meta) meta.content = value === 'dark' ? '#081014' : '#eef7f5';
+    }
+
+    let railAnimTimer;
+    function syncRailToggle() {
+        if (!railToggle) return;
+        const collapsed = document.documentElement.dataset.rail === 'collapsed';
+        railToggle.setAttribute('aria-expanded', String(!collapsed));
+        railToggle.setAttribute('aria-label', collapsed ? '展开课程目录' : '收起课程目录');
+        railToggle.title = collapsed ? '展开课程目录' : '收起课程目录';
+        sidebar.inert = collapsed && window.innerWidth > 980;
+    }
+
+    function setRailCollapsed(collapsed, animate = true) {
+        const root = document.documentElement;
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const useAnim = animate && !reduced && Boolean(workspace);
+        clearTimeout(railAnimTimer);
+        if (useAnim) {
+            root.classList.add('is-rail-animating');
+            void workspace.offsetWidth;
+        }
+        if (collapsed) root.dataset.rail = 'collapsed';
+        else delete root.dataset.rail;
+        try { localStorage.setItem('csharp_rail', collapsed ? 'collapsed' : 'expanded'); } catch {}
+        syncRailToggle();
+        if (useAnim) {
+            railAnimTimer = setTimeout(() => {
+                root.classList.remove('is-rail-animating');
+                refreshEditor();
+            }, 320);
+        } else {
+            root.classList.remove('is-rail-animating');
+            refreshEditor();
+        }
+    }
+
+    function syncSheetBackdropBlur() {
+        const open = Boolean(cheatsheetModal?.classList.contains('is-open') || resetModal?.classList.contains('is-open'));
+        document.body.classList.toggle('is-sheet-open', open);
+    }
+
+    function openSheet(backdrop, focusTarget) {
+        if (!backdrop) return;
+        clearTimeout(backdrop._closeTimer);
+        backdrop.hidden = false;
+        backdrop.style.pointerEvents = '';
+        backdrop.setAttribute('aria-hidden', 'false');
+        void backdrop.offsetWidth;
+        backdrop.classList.add('is-open');
+        if (appShell) appShell.inert = true;
+        syncSheetBackdropBlur();
+        focusTarget?.focus({ preventScroll: true });
+    }
+
+    function closeSheet(backdrop, restoreFocusTo, { immediate = false } = {}) {
+        if (!backdrop || backdrop.hidden) return;
+        clearTimeout(backdrop._closeTimer);
+        backdrop.classList.remove('is-open');
+        backdrop.setAttribute('aria-hidden', 'true');
+        backdrop.style.pointerEvents = 'none';
+        if (!cheatsheetModal?.classList.contains('is-open') && !resetModal?.classList.contains('is-open')) {
+            if (appShell) appShell.inert = false;
+        }
+        syncSheetBackdropBlur();
+        const reduced = immediate || matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) {
+            backdrop.hidden = true;
+            backdrop.style.pointerEvents = '';
+        } else {
+            backdrop._closeTimer = setTimeout(() => {
+                if (!backdrop.classList.contains('is-open')) {
+                    backdrop.hidden = true;
+                    backdrop.style.pointerEvents = '';
+                }
+            }, 170);
+        }
+        restoreFocusTo?.focus({ preventScroll: true });
+    }
+
+    function renderCheatsheet() {
+        if (!cheatsheetGrid || cheatsheetGrid.childElementCount > 0) return;
+        cheatsheetGrid.innerHTML = CS_CHEATSHEET.map(item => {
+            const highlighted = globalThis.CSharpHighlight
+                ? CSharpHighlight.highlightCSharp(item.code)
+                : item.code.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+            return `<section class="cheat-card"><div class="cheat-card-head">${item.title}</div><pre><code>${highlighted}</code></pre></section>`;
+        }).join('');
+    }
+
+    function animateThinkDisclosure(details) {
+        const body = details.querySelector('.think-body');
+        if (!body || typeof body.animate !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            details.open = !details.open;
+            return;
+        }
+        details._anim?.cancel();
+        if (!details.open) {
+            details.open = true;
+            const endHeight = body.scrollHeight;
+            const anim = body.animate(
+                [{ height: '0px', opacity: 0 }, { height: endHeight + 'px', opacity: 1 }],
+                { duration: 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            );
+            details._anim = anim;
+            anim.onfinish = () => { if (details._anim === anim) details._anim = null; };
+        } else {
+            const startHeight = body.offsetHeight;
+            const anim = body.animate(
+                [{ height: startHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }],
+                { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+            );
+            details._anim = anim;
+            anim.onfinish = () => {
+                if (details._anim === anim) {
+                    details._anim = null;
+                    details.open = false;
+                }
+            };
+        }
     }
 
     function toggleTheme() {
@@ -202,14 +452,64 @@
         renderOutputActions();
     }
 
-    function setHint(open, returnFocus = false) {
-        hintPanel.hidden = !open;
+    function renderInlineCode(text) {
+        const escaped = String(text ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+        return escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
+    }
+
+    function setHint(open, returnFocus = false, { immediate = false } = {}) {
         hintButton.setAttribute('aria-expanded', String(open));
-        if (returnFocus) hintButton.focus();
+        hintPanel._anim?.cancel();
+        const reduced = immediate || typeof hintPanel.animate !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (open) {
+            if (!hintPanel.hidden) return;
+            hintPanel.hidden = false;
+            if (!reduced) {
+                const targetHeight = hintPanel.scrollHeight;
+                const anim = hintPanel.animate(
+                    [{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: targetHeight + 'px', opacity: 1, overflow: 'hidden' }],
+                    { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                );
+                hintPanel._anim = anim;
+                anim.onfinish = () => { if (hintPanel._anim === anim) hintPanel._anim = null; };
+            }
+        } else {
+            if (hintPanel.hidden) {
+                if (returnFocus) hintButton.focus();
+                return;
+            }
+            if (reduced) {
+                hintPanel.hidden = true;
+            } else {
+                const startHeight = hintPanel.offsetHeight;
+                const anim = hintPanel.animate(
+                    [{ height: startHeight + 'px', opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }],
+                    { duration: 150, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                );
+                hintPanel._anim = anim;
+                anim.onfinish = () => {
+                    if (hintPanel._anim === anim) {
+                        hintPanel._anim = null;
+                        hintPanel.hidden = true;
+                    }
+                };
+            }
+            if (returnFocus) hintButton.focus();
+        }
+    }
+
+    function isAnswerOpen() {
+        return answerPanel.classList.contains('is-open');
     }
 
     function closeAnswer(returnFocus = false) {
-        answerPanel.hidden = true;
+        if (!isAnswerOpen()) return;
+        answerPanel.classList.remove('is-open');
+        answerPanel.setAttribute('aria-hidden', 'true');
+        answerPanel.inert = true;
         answerButton.setAttribute('aria-expanded', 'false');
         if (returnFocus) answerButton.focus();
     }
@@ -247,9 +547,15 @@
         } else {
             answerEl.textContent = lesson.answer;
         }
-        answerPanel.hidden = false;
+        if (btnCopyRawAnswer) {
+            btnCopyRawAnswer.textContent = '复制代码';
+            btnCopyRawAnswer.classList.remove('copied');
+        }
+        answerPanel.inert = false;
+        answerPanel.setAttribute('aria-hidden', 'false');
+        answerPanel.classList.add('is-open');
         answerButton.setAttribute('aria-expanded', 'true');
-        $('btnCloseAnswer').focus();
+        $('btnCloseAnswer').focus({ preventScroll: true });
     }
 
     function decorateTutorialCodeBlocks() {
@@ -263,7 +569,12 @@
             const wrap = document.createElement('div');
             wrap.className = 'code-block-wrap';
             pre.parentNode.insertBefore(wrap, pre);
-            wrap.appendChild(pre);
+
+            const bar = document.createElement('div');
+            bar.className = 'code-block-bar';
+            const lang = document.createElement('span');
+            lang.className = 'code-block-lang';
+            lang.textContent = 'C#';
 
             const copyBtn = document.createElement('button');
             copyBtn.type = 'button';
@@ -279,8 +590,56 @@
                     copyBtn.classList.remove('copied');
                 }, 1400);
             });
-            wrap.appendChild(copyBtn);
+            bar.append(lang, copyBtn);
+            wrap.append(bar, pre);
         });
+
+        for (const containerId of ['lessonTaskContent', 'focusTaskContent']) {
+            const container = $(containerId);
+            if (!container) continue;
+            container.querySelectorAll('pre').forEach(pre => {
+                if (pre.parentElement?.classList.contains('code-block-wrap')) return;
+                const wrap = document.createElement('div');
+                wrap.className = 'code-block-wrap';
+                pre.parentNode.insertBefore(wrap, pre);
+                const bar = document.createElement('div');
+                bar.className = 'code-block-bar';
+                const label = document.createElement('span');
+                label.className = 'code-block-lang';
+                label.textContent = '预期输出';
+                bar.append(label);
+                wrap.append(bar, pre);
+            });
+        }
+    }
+
+    function escapeInline(text) {
+        return String(text || '')
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;');
+    }
+
+    function renderLessonThink(lesson) {
+        if (!lessonThink) return;
+        if (!lesson.think?.question || !lesson.think?.answer) {
+            lessonThink.innerHTML = '';
+            return;
+        }
+        lessonThink.innerHTML = `
+            <details class="think-card">
+                <summary>
+                    <span class="think-summary-left">
+                        <span class="think-badge">思考一下</span>
+                        <span class="think-question">${escapeInline(lesson.think.question)}</span>
+                    </span>
+                    <svg class="think-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </summary>
+                <div class="think-body">
+                    <p class="think-answer">${escapeInline(lesson.think.answer)}</p>
+                </div>
+            </details>
+        `;
     }
 
     function showOutput(view, text, isError = false, state = text ? 'result' : 'idle') {
@@ -378,15 +737,16 @@
         $('lessonTask').hidden = !task;
         $('lessonTaskContent').innerHTML = task;
         $('lessonGuide').innerHTML = guide;
-        decorateTutorialCodeBlocks();
         $('focusTaskContent').innerHTML = task;
+        decorateTutorialCodeBlocks();
+        renderLessonThink(lesson);
         $('focusTask').open = false;
         $('localRun').hidden = index < firstLocalIndex;
         $('localRun').open = false;
         $('localCommand').textContent = 'dotnet ' + lesson.id + '.cs';
         projectBridge.open = false;
-        setHint(false);
-        $('hintText').textContent = lesson.hint;
+        setHint(false, false, { immediate: true });
+        $('hintText').innerHTML = renderInlineCode(lesson.hint);
         const example = $('lessonGuide').querySelector('pre')?.textContent;
         $('hintExample').hidden = !example;
         $('hintExample').open = false;
@@ -541,8 +901,12 @@
         return dialog.matches(':modal');
     }
 
+    let focusCloseTimer;
+
     function openFocus(event) {
         if (focusModeOpen()) return;
+        clearTimeout(focusCloseTimer);
+        dialog.classList.remove('is-closing');
         closeAnswer();
         setCatalog(false);
         focusOpener = event?.currentTarget ?? document.activeElement;
@@ -551,22 +915,35 @@
         dialog.setAttribute('role', 'dialog');
         dialog.setAttribute('aria-label', '专注模式');
         dialog.showModal();
+        document.body.classList.add('is-focus-open');
         const target = view.inputArea.hidden ? view.editor : view.input;
         target.focus({ preventScroll: true });
         renderOutputActions();
     }
 
-    function closeFocus() {
+    function closeFocus({ immediate = false } = {}) {
         if (!focusModeOpen()) return;
-        dialog.close();
-        dialog.setAttribute('role', 'region');
-        dialog.setAttribute('aria-label', '代码编辑器');
-        dialog.show();
-        const target = view.inputArea.hidden
-            ? (focusOpener && focusOpener !== document.body ? focusOpener : $('btnFocus'))
-            : view.input;
-        target.focus({ preventScroll: true });
-        renderOutputActions();
+        clearTimeout(focusCloseTimer);
+        document.body.classList.remove('is-focus-open');
+        const finish = () => {
+            dialog.classList.remove('is-closing');
+            if (dialog.matches(':modal')) dialog.close();
+            dialog.setAttribute('role', 'region');
+            dialog.setAttribute('aria-label', '代码编辑器');
+            if (!dialog.open) dialog.show();
+            const target = view.inputArea.hidden
+                ? (focusOpener && focusOpener !== document.body ? focusOpener : $('btnFocus'))
+                : view.input;
+            target.focus({ preventScroll: true });
+            renderOutputActions();
+        };
+        const reduced = immediate || matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) {
+            finish();
+        } else {
+            dialog.classList.add('is-closing');
+            focusCloseTimer = setTimeout(finish, 130);
+        }
     }
 
     function replaceEditorCode(view, code) {
@@ -762,6 +1139,8 @@
         (view.inputArea.hidden ? view.run : view.input).focus({ preventScroll: true });
     };
     hintButton.onclick = () => setHint(hintPanel.hidden);
+    $('btnCloseHint')?.addEventListener('click', () => setHint(false, true));
+    animateThinkDisclosure($('hintExample'), $('hintExample')?.querySelector('.hint-example-body'));
     $('btnLocateError').onclick = () => {
         if (!diagnostic) return;
         view.editor.focus({ preventScroll: true });
@@ -794,27 +1173,65 @@
     };
     $('btnContinueProject').onclick = () => {
         if (projectBridge.hidden) return;
-        closeFocus();
+        closeFocus({ immediate: true });
         $('projectSummary').focus({ preventScroll: true });
         projectBridge.open = true;
         projectBridge.scrollIntoView({ block: 'nearest' });
     };
     projectBridge.addEventListener('toggle', renderOutputActions);
-    answerButton.onclick = () => answerPanel.hidden ? openAnswer() : closeAnswer();
+    answerButton.onclick = () => isAnswerOpen() ? closeAnswer() : openAnswer();
     $('btnCloseAnswer').onclick = () => closeAnswer(true);
+    if (btnCopyRawAnswer) {
+        let copyRawTimer;
+        btnCopyRawAnswer.onclick = async () => {
+            const ok = await copyText(currentLesson().answer || '');
+            btnCopyRawAnswer.textContent = ok ? '已复制 ✓' : '复制失败';
+            if (ok) btnCopyRawAnswer.classList.add('copied');
+            clearTimeout(copyRawTimer);
+            copyRawTimer = setTimeout(() => {
+                btnCopyRawAnswer.textContent = '复制代码';
+                btnCopyRawAnswer.classList.remove('copied');
+            }, 1400);
+        };
+    }
     $('btnCopyAnswer').onclick = () => {
         const lesson = currentLesson();
         const completed = Storage.isCompleted(lesson.id, resetAt);
         closeAnswer();
         replaceEditorCode(view, lesson.answer);
-        showToast(completed ? '已复制参考答案到编辑器' : '已复制到编辑器（已记录查看参考答案）');
+        showToast(completed ? '已填入参考答案到编辑器' : '已填入编辑器（已记录查看参考答案）');
     };
+
+    lessonThink?.addEventListener('click', event => {
+        const summary = event.target.closest('.think-card > summary');
+        if (!summary) return;
+        event.preventDefault();
+        animateThinkDisclosure(summary.parentElement);
+    });
+
+    railToggle?.addEventListener('click', () => {
+        setRailCollapsed(document.documentElement.dataset.rail !== 'collapsed');
+    });
+
+    if (btnCheatsheet && cheatsheetModal) {
+        btnCheatsheet.onclick = () => {
+            renderCheatsheet();
+            openSheet(cheatsheetModal, btnCloseCheatsheet);
+        };
+        btnCloseCheatsheet?.addEventListener('click', () => closeSheet(cheatsheetModal, btnCheatsheet));
+        cheatsheetModal.addEventListener('click', event => {
+            if (event.target === cheatsheetModal) closeSheet(cheatsheetModal, btnCheatsheet);
+        });
+    }
 
     $('btnPrev').onclick = () => loadLesson(currentIndex - 1);
     $('btnNext').onclick = () => loadLesson(currentIndex + 1);
     $('btnTheme').onclick = toggleTheme;
     $('btnFocus').onclick = openFocus;
-    $('focusClose').onclick = closeFocus;
+    $('focusClose').onclick = () => closeFocus();
+    dialog.addEventListener('click', event => {
+        if (focusModeOpen() && event.target === dialog) closeFocus();
+    });
     dialog.addEventListener('cancel', event => {
         event.preventDefault();
         closeFocus();
@@ -823,7 +1240,10 @@
     $('btnCloseCatalog')?.addEventListener('click', () => setCatalog(false, true));
     if (sidebarScrim) sidebarScrim.onclick = () => setCatalog(false);
     const desktopMq = matchMedia('(min-width: 981px)');
-    const syncDesktopDrawer = e => { if (e.matches && sidebar.classList.contains('open')) setCatalog(false); };
+    const syncDesktopDrawer = e => {
+        if (e.matches && sidebar.classList.contains('open')) setCatalog(false);
+        syncRailToggle();
+    };
     desktopMq.addEventListener?.('change', syncDesktopDrawer);
     sidebarBody.addEventListener('click', event => {
         const button = event.target.closest('button[data-idx]');
@@ -831,8 +1251,8 @@
         setCatalog(false);
         tutorial.focus({ preventScroll: true });
     });
-    $('btnResetProgress').onclick = () => {
-        if (!confirm('确定清空所有进度和草稿？此操作不可撤销。')) return;
+
+    function performResetProgress() {
         cancelRun();
         const result = Storage.reset();
         resetAt = result.epoch;
@@ -840,7 +1260,22 @@
         loadLesson(0);
         setCatalog(false);
         showToast(result.persisted ? '进度已重置' : '本页进度已重置，浏览器存储暂时不可用。', result.persisted ? 'ok' : 'warn');
+    }
+
+    $('btnResetProgress').onclick = () => {
+        if (resetModal) openSheet(resetModal, btnCancelReset);
+        else performResetProgress();
     };
+    btnCancelReset?.addEventListener('click', () => closeSheet(resetModal, $('btnResetProgress')));
+    btnCloseReset?.addEventListener('click', () => closeSheet(resetModal, $('btnResetProgress')));
+    resetModal?.addEventListener('click', event => {
+        if (event.target === resetModal) closeSheet(resetModal, $('btnResetProgress'));
+    });
+    btnConfirmReset?.addEventListener('click', () => {
+        closeSheet(resetModal);
+        performResetProgress();
+    });
+
     document.addEventListener('keydown', event => {
         if (event.isComposing || event.defaultPrevented) return;
         if (event.key === 'F11') {
@@ -848,10 +1283,12 @@
             if (focusModeOpen()) closeFocus();
             else openFocus();
         } else if (event.key === 'Escape' && !focusModeOpen()) {
-            if (!answerPanel.hidden) closeAnswer(true);
+            if (resetModal?.classList.contains('is-open')) closeSheet(resetModal, $('btnResetProgress'));
+            else if (cheatsheetModal?.classList.contains('is-open')) closeSheet(cheatsheetModal, btnCheatsheet);
+            else if (isAnswerOpen()) closeAnswer(true);
             else if (!hintPanel.hidden) setHint(false, true);
             else if (sidebar.classList.contains('open')) setCatalog(false, true);
-        } else if (!focusModeOpen() && event.altKey && !event.target.matches('input, textarea')) {
+        } else if (!focusModeOpen() && !document.body.classList.contains('is-sheet-open') && event.altKey && !event.target.matches('input, textarea')) {
             if (event.key === 'ArrowLeft') loadLesson(currentIndex - 1);
             if (event.key === 'ArrowRight') loadLesson(currentIndex + 1);
         }
@@ -861,7 +1298,7 @@
         const latest = Storage.load();
         if (latest.resetAt !== resetAt || !isUnlocked(currentIndex, new Set(latest.completedLessons))) {
             resetAt = latest.resetAt;
-            closeFocus();
+            closeFocus({ immediate: true });
             progressSignature = '';
             loadLesson(0);
             return;
@@ -895,6 +1332,10 @@
     });
 
     applyTheme(document.documentElement.dataset.theme);
+    syncRailToggle();
+    if (backHall && (window.location.pathname === '/' || window.location.pathname === '/index.html')) {
+        backHall.href = 'https://pursuing-coding.github.io/';
+    }
     const savedIndex = allLessons.findIndex(item => item.id === Storage.load().lastLessonId);
     if (!loadLesson(savedIndex)) loadLesson(0);
 })();

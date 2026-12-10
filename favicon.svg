@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#d8f5ec"/>
+      <stop offset="52%" stop-color="#e3dcff"/>
+      <stop offset="100%" stop-color="#f5d4ec"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.56"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0.1" y2="1">
+      <stop offset="0%" stop-color="#6d28d9"/>
+      <stop offset="100%" stop-color="#4338ca"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
+  <rect x="2" y="2" width="60" height="28" rx="14" fill="url(#sheen)"/>
+  <path d="M34.2 26.2H27.9C27.1 24.4 25.6 23.5 23.5 23.5C19.2 23.5 16.4 26.9 16.4 32C16.4 37.1 19.2 40.5 23.5 40.5C25.6 40.5 27.1 39.6 27.9 37.8H34.2C33.1 42.9 29.3 46.0 23.5 46.0C15.6 46.0 10.0 40.1 10.0 32C10.0 23.9 15.6 18.0 23.5 18.0C29.3 18.0 33.1 21.1 34.2 26.2Z" fill="url(#ink)"/>
+  <path d="M41.0 22.2H44.3L41.9 41.8H38.6L41.0 22.2ZM48.6 22.2H51.9L49.5 41.8H46.2L48.6 22.2ZM37.1 27.3H53.9L53.5 30.4H36.7L37.1 27.3ZM36.2 33.6H53.0L52.6 36.7H35.8L36.2 33.6Z" fill="url(#ink)"/>
+</svg>

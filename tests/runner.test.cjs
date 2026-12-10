@@ -462,13 +462,19 @@ test('index.html uses consistent cache-busting asset versions', () => {
     execFileSync(process.execPath, [path.join(__dirname, '../scripts/sync-version.cjs'), '--check']);
 });
 
-test('all 40 lessons include a guide, task section, hint, and code example', () => {
+test('all 40 lessons include a guide, table, callout, task, hint, code example, and unique think prompt', () => {
     assert.equal(lessons.length, 40);
+    const seenQuestions = new Set();
     for (const lesson of lessons) {
         assert.ok(lesson.hint && lesson.hint.trim().length > 0, `${lesson.id} should have a non-empty hint`);
         const parts = lesson.content.split('<h3>任务</h3>');
         assert.equal(parts.length, 2, `${lesson.id} should have exactly one <h3>任务</h3> delimiter`);
         assert.ok(parts[0].trim().length > 0 && parts[1].trim().length > 0, `${lesson.id} guide and task must both be non-empty`);
         assert.ok(/<pre><code>[\s\S]*?<\/code><\/pre>/.test(parts[0]), `${lesson.id} guide should include at least one <pre><code> snippet`);
+        assert.ok(/<table class="lesson-table">[\s\S]*?<\/table>/.test(parts[0]), `${lesson.id} guide should include a structured .lesson-table`);
+        assert.ok(/<div class="lesson-callout (?:warn|tip)">/.test(parts[0]), `${lesson.id} guide should include a callout box`);
+        assert.ok(lesson.think && lesson.think.question.trim().length > 0 && lesson.think.answer.trim().length > 0, `${lesson.id} should include a think-first reflection prompt`);
+        assert.ok(!seenQuestions.has(lesson.think.question), `${lesson.id} think prompt should be unique`);
+        seenQuestions.add(lesson.think.question);
     }
 });
