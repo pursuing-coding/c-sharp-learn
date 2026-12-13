@@ -311,12 +311,69 @@ body.is-focus-open .panel-right {
 }
 
 .rail-toggle {
+    position: relative;
     flex-shrink: 0;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rail-toggle:hover {
+    border-color: var(--hairline);
+    background: var(--pill-glass);
+    color: var(--text);
+}
+
+.rail-toggle .rail-icon {
+    position: absolute;
+    transition: opacity 0.18s var(--ease-out), transform 0.2s var(--ease-out);
+}
+
+.rail-toggle .rail-icon-collapse {
+    opacity: 1;
+    transform: translateX(0);
+}
+
+.rail-toggle .rail-icon-expand {
+    opacity: 0;
+    transform: translateX(-3px);
 }
 
 html[data-rail="collapsed"] .rail-toggle {
-    background: var(--brand-tint);
+    border-color: rgba(46, 98, 224, 0.14);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(235, 243, 255, 0.88) 100%);
     color: var(--brand);
+    box-shadow: 0 1px 2px rgba(24, 48, 118, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+html[data-rail="collapsed"] .rail-toggle:hover {
+    border-color: rgba(46, 98, 224, 0.24);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(225, 236, 255, 0.94) 100%);
+    color: var(--brand);
+}
+
+:root[data-theme="dark"][data-rail="collapsed"] .rail-toggle {
+    border-color: rgba(96, 165, 250, 0.24);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(59, 130, 246, 0.16) 100%);
+    color: #93c5fd;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+:root[data-theme="dark"][data-rail="collapsed"] .rail-toggle:hover {
+    border-color: rgba(96, 165, 250, 0.4);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(59, 130, 246, 0.24) 100%);
+    color: #bfdbfe;
+}
+
+html[data-rail="collapsed"] .rail-toggle .rail-icon-collapse {
+    opacity: 0;
+    transform: translateX(3px);
+}
+
+html[data-rail="collapsed"] .rail-toggle .rail-icon-expand {
+    opacity: 1;
+    transform: translateX(0);
 }
 
 .back-hall-link {
@@ -2204,7 +2261,7 @@ body:not(.is-focus-open) .panel-right:has(#codeInput:focus, #stdinInput:focus) {
 }
 
 .sheet-cheatsheet {
-    max-width: 900px;
+    max-width: 920px;
 }
 
 .sheet-confirm {
@@ -2216,7 +2273,11 @@ body:not(.is-focus-open) .panel-right:has(#codeInput:focus, #stdinInput:focus) {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 16px 18px 10px 20px;
+    padding: 15px 18px 14px 20px;
+}
+
+.sheet-cheatsheet .sheet-header {
+    border-bottom: 1px solid var(--hairline);
 }
 
 .sheet-title-wrap {
@@ -2256,39 +2317,58 @@ body:not(.is-focus-open) .panel-right:has(#codeInput:focus, #stdinInput:focus) {
 .sheet-body {
     min-height: 0;
     overflow-y: auto;
-    padding: 8px 20px 20px;
+    padding: 18px 20px 24px;
+    background: color-mix(in srgb, var(--inset-glass) 55%, transparent);
 }
 
 .cheatsheet-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    gap: 14px;
 }
 
 .cheat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
     min-width: 0;
+    padding: 13px 14px 14px;
     border: 1px solid var(--hairline);
-    border-radius: 12px;
-    background: var(--inset-glass);
-    overflow: hidden;
+    border-radius: 14px;
+    background: var(--card-glass);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+:root[data-theme="dark"] .cheat-card {
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.cheat-card:hover {
+    border-color: color-mix(in srgb, var(--brand) 28%, var(--line));
 }
 
 .cheat-card-head {
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--hairline);
-    background: var(--card-head-glass);
-    font-size: 12px;
-    font-weight: 650;
+    padding: 0 2px;
+    border: 0;
+    background: transparent;
+    font-size: 13px;
+    font-weight: 640;
+    letter-spacing: -0.015em;
     color: var(--text);
 }
 
 .cheat-card pre {
+    flex: 1;
     margin: 0;
-    padding: 10px 12px;
+    padding: 11px 13px;
     overflow-x: auto;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    background: var(--inset-glass);
     font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     font-size: 12px;
-    line-height: 1.56;
+    line-height: 1.58;
     color: var(--code-text);
     white-space: pre;
 }
